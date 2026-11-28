@@ -7,6 +7,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.annotation.SuppressLint
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Bundle
@@ -24,20 +28,19 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
-import org.vosk.android.RecognitionListener
-import org.vosk.android.SpeechService
 
 /**
  * Écoute de « Ho Filipe » (service au premier plan, type micro, notification permanente).
- * Vosk ne cherche que quelques mots (grammaire) : « philippe » se prononce comme « Filipe ».
- * À la détection : petit bip, puis la fenêtre de l'assistant s'ouvre et écoute (ou, déjà ouverte, se met à écouter).
+ * Deux étages : Vosk avec une petite grammaire repère un « philippe » probable ; on retranscrit alors avec le modèle
+ * complet les 3 s d'avant et 1,5 s d'après. L'assistant ne s'ouvre que si cette retranscription contient bien le mot.
+ * Chaque détection (déclenchée ou non) est notée avec ce qui a été entendu (réglages et journal).
  */
-class WakeWordService : Service(), RecognitionListener {
+class WakeWordService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val handler = Handler(Looper.getMainLooper())
     private var model: Model? = null
-    private var recognizer: Recognizer? = null
-    private var speech: SpeechService? = null
+    @Volatile private var thread: Thread? = null
+    @Volatile private var listening = false
     private var pausedUntil = 0L
     private var lastHit = 0L
 
@@ -57,9 +60,7 @@ class WakeWordService : Service(), RecognitionListener {
             try {
                 if (!WakeWord.modelReady(this@WakeWordService)) notify("Téléchargement du modèle…")
                 val dir = WakeWord.ensureModel(this@WakeWordService)
-                val m = kotlinx.coroutines.withContext(Dispatchers.IO) { Model(dir.path) }
-                model = m
-                recognizer = Recognizer(m, 16000f, GRAMMAR)
+                model = kotlinx.coroutines.withContext(Dispatchers.IO) { Model(dir.path) }
                 Journal.log("mot d'éveil : prêt")
                 wake()
             } catch (e: Throwable) {
@@ -73,7 +74,6 @@ class WakeWordService : Service(), RecognitionListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
 
-    /** Vérifie régulièrement s'il faut reprendre l'écoute (micro libéré, pause terminée). */
     private val tick = object : Runnable {
         override fun run() {
             wake()
@@ -83,37 +83,101 @@ class WakeWordService : Service(), RecognitionListener {
 
     /** Reprend l'écoute si rien ne l'empêche. */
     fun wake() = handler.post {
-        val rec = recognizer ?: return@post
-        if (speech != null || WakeWord.blocked || SystemClock.elapsedRealtime() < pausedUntil) return@post
-        runCatching {
-            rec.reset()
-            speech = SpeechService(rec, 16000f).also { it.startListening(this) }
-        }.onSuccess {
-            WakeWord.state = "À l'écoute de « Ho Filipe »"
-            notify("À l'écoute de « Ho Filipe »")
-        }.onFailure {
-            WakeWord.state = "Micro indisponible"
-            Journal.log("mot d'éveil : micro indisponible ($it)")
-        }
+        val m = model ?: return@post
+        if (thread != null || WakeWord.blocked || SystemClock.elapsedRealtime() < pausedUntil) return@post
+        listening = true
+        thread = Thread({ listen(m) }, "ho-filipe").also { it.start() }
+        WakeWord.state = "À l'écoute de « Ho Filipe »"
+        notify("À l'écoute de « Ho Filipe »")
     }
 
-    /** Libère le micro tout de suite (l'appli enregistre ou parle). */
-    fun pauseNow() {
-        val s = speech ?: return
-        speech = null
-        runCatching { s.stop(); s.shutdown() }
+    /** Libère le micro tout de suite (l'appli enregistre ou parle) : attend la fin de l'écoute, 1 s au plus. */
+    fun pauseNow(wait: Boolean = true) {
+        val t = thread ?: return
+        listening = false
+        // L'enregistrement de l'appli attend que le micro soit rendu ; pas le fil principal (voix).
+        if (wait && Thread.currentThread() !== t && Looper.myLooper() != Looper.getMainLooper()) runCatching { t.join(1000) }
+        thread = null
         WakeWord.state = "En pause (l'assistant écoute ou parle)"
     }
 
-    private fun check(json: String?, key: String) {
-        val text = runCatching { JSONObject(json ?: return).optString(key) }.getOrDefault("")
-        if (!text.contains("philippe")) return
+    @SuppressLint("MissingPermission")
+    private fun listen(m: Model) {
+        val me = Thread.currentThread()
+        val rate = 16000
+        val chunk = 3200  // 100 ms
+        val rec = runCatching {
+            AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, maxOf(AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT), chunk * 4))
+        }.getOrNull()
+        if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
+            Journal.log("mot d'éveil : micro indisponible")
+            WakeWord.state = "Micro indisponible"
+            rec?.release()
+            handler.post { if (thread === me) thread = null; pausedUntil = SystemClock.elapsedRealtime() + 3000 }
+            return
+        }
+        val spot = Recognizer(m, rate.toFloat(), GRAMMAR)
+        val before = ArrayDeque<ByteArray>()  // les 3 dernières secondes
+        try {
+            rec.startRecording()
+            while (listening) {
+                val buf = ByteArray(chunk)
+                val n = rec.read(buf, 0, chunk)
+                if (n <= 0) continue
+                val piece = if (n == chunk) buf else buf.copyOf(n)
+                before.addLast(piece)
+                while (before.size > BEFORE_CHUNKS) before.removeFirst()
+                val final = spot.acceptWaveForm(piece, piece.size)
+                val text = runCatching {
+                    if (final) JSONObject(spot.result).optString("text") else JSONObject(spot.partialResult).optString("partial")
+                }.getOrDefault("")
+                if (!text.contains("philippe")) continue
+                // Candidat : on garde encore 1,5 s, puis on retranscrit le tout avec le modèle complet.
+                val after = mutableListOf<ByteArray>()
+                while (listening && after.size < AFTER_CHUNKS) {
+                    val b = ByteArray(chunk)
+                    val k = rec.read(b, 0, chunk)
+                    if (k > 0) after += if (k == chunk) b else b.copyOf(k)
+                }
+                val audio = (before + after)
+                before.clear()
+                spot.reset()
+                verify(m, audio, rate)
+            }
+        } catch (e: Throwable) {
+            Journal.log("mot d'éveil : erreur d'écoute $e")
+            handler.post { pausedUntil = SystemClock.elapsedRealtime() + 3000 }
+        } finally {
+            runCatching { rec.stop() }
+            rec.release()
+            spot.close()
+            handler.post { if (thread === me) thread = null }
+        }
+    }
+
+    /** Retranscrit le passage (avant + après) ; ouvre l'assistant si le mot y est vraiment. Note tout ce qui est entendu. */
+    private fun verify(m: Model, audio: List<ByteArray>, rate: Int) {
+        val full = Recognizer(m, rate.toFloat())
+        val heard = try {
+            audio.forEach { full.acceptWaveForm(it, it.size) }
+            JSONObject(full.finalResult).optString("text").trim()
+        } catch (e: Throwable) { "" } finally { full.close() }
+        val plain = java.text.Normalizer.normalize(heard.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+        val ok = CONFIRM.containsMatchIn(plain)
+        WakeWord.noteDetection(heard, ok)
+        Journal.log("mot d'éveil ${if (ok) "confirmé" else "ignoré"} : « $heard »")
+        if (!ok) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastHit < 3000) return
         lastHit = now
-        Journal.log("mot d'éveil entendu (« $text »)")
-        pauseNow()
-        pausedUntil = now + 8000  // le temps que la fenêtre s'ouvre et prenne le micro
+        handler.post { trigger() }
+    }
+
+    private fun trigger() {
+        listening = false  // le fil d'écoute s'arrête et libère le micro
+        pausedUntil = SystemClock.elapsedRealtime() + 8000  // le temps que la fenêtre s'ouvre et prenne le micro
         runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 80).startTone(ToneGenerator.TONE_PROP_ACK, 150) }
         if (WakeWord.windowVisible) {
             WakeWord.heard.tryEmit(Unit)
@@ -126,16 +190,6 @@ class WakeWordService : Service(), RecognitionListener {
             notify("« Ho Filipe » entendu : touche pour ouvrir l'assistant")
         }
     }
-
-    override fun onPartialResult(hypothesis: String?) = check(hypothesis, "partial")
-    override fun onResult(hypothesis: String?) = check(hypothesis, "text")
-    override fun onFinalResult(hypothesis: String?) = check(hypothesis, "text")
-    override fun onError(exception: Exception?) {
-        Journal.log("mot d'éveil : erreur d'écoute $exception")
-        pauseNow()
-        pausedUntil = SystemClock.elapsedRealtime() + 3000
-    }
-    override fun onTimeout() { pauseNow() }
 
     private fun notification(text: String): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
@@ -157,7 +211,6 @@ class WakeWordService : Service(), RecognitionListener {
         handler.removeCallbacksAndMessages(null)
         pauseNow()
         scope.cancel()
-        runCatching { recognizer?.close() }
         runCatching { model?.close() }
         WakeWord.service = null
         WakeWord.running = false
@@ -169,7 +222,11 @@ class WakeWordService : Service(), RecognitionListener {
     companion object {
         private const val CHANNEL = "ecoute"
         private const val NOTIF_ID = 4242
-        // Mots que Vosk doit reconnaître ; tout le reste devient [unk].
+        private const val BEFORE_CHUNKS = 30  // 3 s
+        private const val AFTER_CHUNKS = 15   // 1,5 s
+        // Premier étage : seuls ces mots existent pour Vosk ; tout le reste devient [unk].
         private const val GRAMMAR = "[\"oh philippe\", \"philippe\", \"[unk]\"]"
+        // Second étage : la retranscription libre doit contenir le prénom (orthographes possibles).
+        private val CONFIRM = Regex("\\b(ph|f)il+ip+e?s?\\b")
     }
 }

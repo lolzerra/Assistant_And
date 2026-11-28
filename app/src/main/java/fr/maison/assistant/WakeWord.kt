@@ -36,6 +36,18 @@ object WakeWord {
     var state by mutableStateOf("")
     var running by mutableStateOf(false)
 
+    /** Dernières détections (les plus récentes d'abord) : heure, ce qui a été entendu, déclenché ou non. */
+    val detections = androidx.compose.runtime.mutableStateListOf<String>()
+
+    fun noteDetection(heard: String, triggered: Boolean) {
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE).format(java.util.Date())
+        val line = "$time ${if (triggered) "✓" else "✗"} « ${heard.ifBlank { "(rien de clair)" }} »"
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            detections.add(0, line)
+            while (detections.size > 20) detections.removeAt(detections.lastIndex)
+        }
+    }
+
     /** Coupé à la voix pendant le mode navigation (sinon le mode navigation l'active d'office). */
     private var offInNav = false
 
@@ -45,7 +57,7 @@ object WakeWord {
 
     fun micStart() { mic.incrementAndGet(); service?.pauseNow() }
     fun micEnd() { mic.decrementAndGet(); service?.wake() }
-    fun voiceStart() { voice.incrementAndGet(); service?.pauseNow() }
+    fun voiceStart() { voice.incrementAndGet(); service?.pauseNow(wait = false) }
     fun voiceEnd() { voice.decrementAndGet(); service?.wake() }
 
     fun wanted(context: Context) = Prefs(context).wakeWord || (NavMode.active && !offInNav)

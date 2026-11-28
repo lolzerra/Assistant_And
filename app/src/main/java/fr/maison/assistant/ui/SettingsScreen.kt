@@ -198,6 +198,11 @@ private fun WakeSettings() {
             "hors ligne (modèle de 41 Mo téléchargé à la première activation). L'écoute permanente consomme de la batterie.",
         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
     )
+    val seen = fr.maison.assistant.WakeWord.detections
+    if (seen.isNotEmpty()) {
+        Text("Dernières détections (✓ assistant ouvert, ✗ ignoré) :", fontSize = 13.sp)
+        seen.forEach { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
 }
 
 @Composable
