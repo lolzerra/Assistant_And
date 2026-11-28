@@ -184,7 +184,11 @@ class WakeWordService : Service() {
             return
         }
         val assist = AssistService.instance
-        val shown = assist != null && runCatching { assist.showSession(Bundle(), 0) }.isSuccess
+        val shown = assist != null && runCatching {
+            // Comme l'appui long : Android joint la capture de l'écran (si « Utiliser une capture d'écran » est activé).
+            assist.showSession(Bundle(), android.service.voice.VoiceInteractionSession.SHOW_WITH_ASSIST or
+                android.service.voice.VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
+        }.isSuccess
         if (!shown) {
             Journal.log("mot d'éveil : impossible d'ouvrir l'assistant (Assistant n'est pas l'assistant par défaut ?)")
             notify("« Ho Filipe » entendu : touche pour ouvrir l'assistant")
