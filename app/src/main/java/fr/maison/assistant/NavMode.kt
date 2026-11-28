@@ -50,13 +50,15 @@ object NavMode {
         Location.ensure(context)
         val loc = if (Location.enabled(context)) "active" else "coupée"
         active = true
+        WakeWord.navChanged(context)
         Journal.log("mode navigation activé (bluetooth $bt, localisation $loc)")
         return "Mode navigation activé. Bluetooth : $bt. Localisation : $loc." to
             "🚗 Mode navigation · Bluetooth ${if (bluetoothOn(context)) "✓" else "✗"} · Localisation ${if (loc == "active") "✓" else "✗"}"
     }
 
-    fun disable(): Pair<String, String> {
+    fun disable(context: Context): Pair<String, String> {
         active = false
+        WakeWord.navChanged(context)
         Journal.log("mode navigation coupé")
         return "Mode navigation coupé." to "🚗 Mode navigation coupé"
     }

@@ -39,11 +39,13 @@ class Speaker(private val context: Context, private val api: Api, private val sc
             }
             val key = Any()
             playing = scope.launch {
+                WakeWord.voiceStart()  // pas d'écoute de « Ho Filipe » pendant que l'assistant parle
                 try {
                     // Pendant la voix, la musique se met en pause, puis reprend toute seule.
                     for (a in audio) { Focus.hold(context, key); play(a) }
                 } finally {
                     Focus.release(context, key)
+                    WakeWord.voiceEnd()
                 }
             }
             jobs = jobs + synth + playing

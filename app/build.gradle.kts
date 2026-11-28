@@ -66,5 +66,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.android.gms:play-services-location:21.3.0")
-    implementation("androidx.fragment:fragment-ktx:1.8.5")  // tirée en vieille version par play-services
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
+    // « Ho Filipe » : reconnaissance vocale hors ligne (le modèle français est téléchargé par l'appli)
+    implementation("com.alphacephei:vosk-android:0.3.47@aar")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")  // tirée en vieille version par play-services
 }

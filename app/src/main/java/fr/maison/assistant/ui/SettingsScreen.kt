@@ -119,6 +119,9 @@ fun SettingsScreen(vm: ChatViewModel, onClose: () -> Unit) {
             Section("Autorisations")
             Permissions()
 
+            Section("« Ho Filipe »")
+            WakeSettings()
+
             Section("Assistant du téléphone")
             Text("Pour l'ouvrir par appui long : Applis par défaut → Assistant numérique → Assistant. " +
                 "Active aussi « Utiliser une capture d'écran » pour pouvoir lui montrer l'écran.",
@@ -180,6 +183,21 @@ fun SettingsScreen(vm: ChatViewModel, onClose: () -> Unit) {
 private fun Section(title: String) {
     HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outline)
     Text(title, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+}
+
+/** Mot d'éveil : interrupteur (écoute permanente), état en direct, rappel du mode navigation. */
+@Composable
+private fun WakeSettings() {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(fr.maison.assistant.Prefs(context).wakeWord) }
+    Toggle("Écoute permanente de « Ho Filipe »", on) { on = it; fr.maison.assistant.WakeWord.setEnabled(context, it) }
+    val state = fr.maison.assistant.WakeWord.state
+    Text(
+        (if (state.isNotBlank()) "$state. " else "") +
+            "Toujours actif en mode navigation ; « active / désactive Ho Filipe » à la voix. Reconnu sur le téléphone, " +
+            "hors ligne (modèle de 41 Mo téléchargé à la première activation). L'écoute permanente consomme de la batterie.",
+        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
+    )
 }
 
 @Composable

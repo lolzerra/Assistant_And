@@ -236,7 +236,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopNavigation() {
-        NavMode.disable()
+        NavMode.disable(getApplication())
         notice = null
     }
 
@@ -344,7 +344,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                     "CAPTURE:$id" to "📸 Écran regardé"
                                 }.getOrElse { "Erreur : envoi de la capture impossible (${it.message})." to "⚠ Capture non envoyée" }
                             } else if (a.name == "telephone_mode_navigation") {
-                                if (q.optBoolean("actif", true)) NavMode.enable(getApplication()) else NavMode.disable()
+                                if (q.optBoolean("actif", true)) NavMode.enable(getApplication()) else NavMode.disable(getApplication())
+                            } else if (a.name == "telephone_mot_eveil") {
+                                WakeWord.setEnabled(getApplication(), q.optBoolean("actif", true))
                             } else withContext(Dispatchers.IO) { PhoneActions.query(getApplication(), a) }
                             a.status = status
                             actions.add(a)
@@ -446,6 +448,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         "telephone_playlists" -> "🎵 Liste des playlists"
         "telephone_contact" -> "👤 Contact : ${tool.optString("nom")}"
         "telephone_capture_ecran" -> "📸 Regarde l'écran"
+        "telephone_mot_eveil" -> "🎙 « Ho Filipe »"
         "telephone_agenda_lire" -> "📅 Agenda" + listOf(tool.optString("date"), tool.optString("recherche")).filter { it.isNotBlank() }
             .joinToString(" · ").let { if (it.isBlank()) "" else " : $it" }
         "telephone_mode_navigation" -> "🚗 Mode navigation"

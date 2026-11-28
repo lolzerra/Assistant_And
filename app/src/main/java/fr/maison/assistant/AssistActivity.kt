@@ -32,6 +32,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import fr.maison.assistant.ui.AssistScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 
 /**
  * Fenêtre ouverte par l'appui long : demi-écran par-dessus l'appli en cours, micro lancé d'office.
@@ -63,6 +67,12 @@ class AssistActivity : ComponentActivity() {
                     },
                     onMic = ::toggleMic,
                 )
+            }
+        }
+        // « Ho Filipe » entendu pendant que la fenêtre est ouverte : on écoute (sauf si c'est déjà le cas).
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                WakeWord.heard.collect { if (!vm.recording && !locked) toggleMic() }
             }
         }
         if (savedInstanceState == null) {
@@ -131,8 +141,14 @@ class AssistActivity : ComponentActivity() {
         vm.uploadJournal()
     }
 
+    override fun onStart() {
+        super.onStart()
+        WakeWord.windowVisible = true
+    }
+
     override fun onStop() {
         super.onStop()
+        WakeWord.windowVisible = false
         Journal.log("fenêtre assistant en arrière-plan (écran allumé : ${getSystemService(PowerManager::class.java).isInteractive})")
         if (isChangingConfigurations) return  // rotation : la fenêtre est recréée, la voix et le micro continuent
         vm.speaker.stop()

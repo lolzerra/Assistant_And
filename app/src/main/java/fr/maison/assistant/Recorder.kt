@@ -33,6 +33,8 @@ class Recorder {
     @SuppressLint("MissingPermission")
     suspend fun record(autoStop: Boolean = true): ByteArray = withContext(Dispatchers.IO) {
         val rate = 16000
+        WakeWord.micStart()  // « Ho Filipe » libère le micro
+        try {
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT, maxOf(min, rate))
@@ -71,6 +73,9 @@ class Recorder {
             _level.value = 0f
         }
         wav(pcm.toByteArray(), rate)
+        } finally {
+            WakeWord.micEnd()
+        }
     }
 
     fun stop() {
