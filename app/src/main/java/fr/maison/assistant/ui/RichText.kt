@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,10 +56,13 @@ private fun WebImage(vm: ChatViewModel, path: String, alt: String) {
             runCatching { WebImages.decode(vm.api.webImage(path)) }.getOrNull()?.also { WebImages.cache.put(path, it) }
         }
     }
+    var open by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     val modifier = Modifier.padding(vertical = 6.dp).widthIn(max = 340.dp).clip(shape)
     bitmap?.let {
-        Image(it, contentDescription = alt, contentScale = ContentScale.Fit, modifier = modifier.heightIn(max = 360.dp))
+        Image(it, contentDescription = alt, contentScale = ContentScale.Fit,
+            modifier = modifier.heightIn(max = 360.dp).clickable { open = true })
+        if (open) ImageViewer(vm, path, alt, it) { open = false }
     } ?: Box(modifier.fillMaxWidth().height(180.dp).background(MaterialTheme.colorScheme.surfaceVariant, shape)) {
         Text("🖼️ $alt", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
     }
