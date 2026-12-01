@@ -180,19 +180,31 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Dictée ----------
 
+    private var micJob: kotlinx.coroutines.Job? = null
+
     fun toggleRecording() {
         if (recording) {
+            // Coupé tout de suite à l'écran ; ce qui a été dit part quand même à la transcription.
             recorder.stop()
+            recording = false
+            return
+        }
+        if (transcribing) {
+            // Deuxième appui pendant la transcription : on abandonne.
+            micJob?.cancel()
             return
         }
         speaker.stop()
         recording = true
+        recorder.arm()
+        val previous = micJob
         val micKey = Any()
         Focus.hold(getApplication(), micKey)  // la musique se met en pause pendant l'écoute
-        viewModelScope.launch {
+        micJob = viewModelScope.launch {
             try {
+                previous?.join()  // l'enregistrement d'avant rend le micro
                 val wav = recorder.record()
-                recording = false
+                if (micJob === coroutineContext[kotlinx.coroutines.Job]) recording = false
                 if (!recorder.heardSpeech) {
                     notice = "Je n'ai rien entendu"
                     return@launch
@@ -203,10 +215,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     input = listOf(input.trim(), text).filter { it.isNotEmpty() }.joinToString(" ")
                     if (prefs.sendAfterDictation) send(fromVoice = true)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                notice = "Dictée annulée"
             } catch (e: Exception) {
                 notice = "Dictée impossible : ${e.message}"
             } finally {
-                recording = false
+                if (micJob === coroutineContext[kotlinx.coroutines.Job]) recording = false
                 transcribing = false
                 Focus.release(getApplication(), micKey)
             }
@@ -235,6 +249,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val NAV_STOP = Regex("""^(?:ok |bon |alors )?(?:arr[eê]te|coupe|d[ée]sactive|quitte|stoppe|stop|termine|ferme|sors? du|fin du)\s*(?:le |la |du |de la )?(?:mode )?navigation\s*(?:s'il te pla[iî]t|stp)?[ .!]*$""")
+
     fun stopNavigation() {
         NavMode.disable(getApplication())
         notice = null
@@ -249,6 +265,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (busy || (text.isEmpty() && attachments.isEmpty())) return
         if (!prefs.loggedIn) {
             notice = "Connecte-toi d'abord dans les réglages ⚙"
+            return
+        }
+        if (NavMode.active && attachments.isEmpty() && NAV_STOP.matches(text.lowercase())) {
+            // « Arrête le mode navigation » : fait ici, tout de suite, sans attendre le modèle.
+            input = ""
+            stopNavigation()
+            notice = "🚗 Mode navigation coupé"
+            if (fromVoice) speaker.speak("Mode navigation coupé.")
             return
         }
         val files = attachments.toList()
@@ -343,6 +367,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                     val id = api.uploadImage("ecran.jpg", withContext(Dispatchers.IO) { shot.readBytes() })
                                     "CAPTURE:$id" to "📸 Écran regardé"
                                 }.getOrElse { "Erreur : envoi de la capture impossible (${it.message})." to "⚠ Capture non envoyée" }
+                            } else if (a.name == "telephone_galerie") {
+                                // Choix des photos : le serveur attend (jusqu'à 5 min), puis le modèle répond en entier.
+                                val ctx = getApplication<Application>()
+                                notice = "🖼 Choisis tes photos…"
+                                val uris = GalleryActivity.choose(ctx)
+                                notice = null
+                                if (uris.isEmpty()) "L'utilisateur n'a choisi aucune photo (annulé). Dis-le en une phrase courte." to "🖼 Aucune photo choisie"
+                                else runCatching {
+                                    val ids = uris.map { uri ->
+                                        val bytes = withContext(Dispatchers.IO) { Images.fromUri(ctx, uri) }
+                                        api.uploadImage("photo.jpg", bytes)
+                                    }
+                                    "PHOTOS:${ids.joinToString(",")}" to "🖼 ${ids.size} photo${if (ids.size > 1) "s" else ""} jointe${if (ids.size > 1) "s" else ""}"
+                                }.getOrElse { "Erreur : envoi des photos impossible (${it.message})." to "⚠ Photos non envoyées" }
                             } else if (a.name == "telephone_mode_navigation") {
                                 if (q.optBoolean("actif", true)) NavMode.enable(getApplication()) else NavMode.disable(getApplication())
                             } else if (a.name == "telephone_connexions") {
@@ -450,6 +488,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         "telephone_playlists" -> "🎵 Liste des playlists"
         "telephone_contact" -> "👤 Contact : ${tool.optString("nom")}"
         "telephone_capture_ecran" -> "📸 Regarde l'écran"
+        "telephone_galerie" -> "🖼 Galerie"
         "telephone_mot_eveil" -> "🎙 « Ho Filipe »"
         "telephone_connexions" -> "📶 Bluetooth et localisation"
         "telephone_agenda_lire" -> "📅 Agenda" + listOf(tool.optString("date"), tool.optString("recherche")).filter { it.isNotBlank() }

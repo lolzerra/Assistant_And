@@ -19,6 +19,8 @@ import kotlin.math.sqrt
  */
 class Recorder {
     @Volatile private var running = false
+    /** Arrêt demandé : vaut aussi pendant la mise en route (micro rendu par « Ho Filipe »), sinon l'appui serait perdu. */
+    @Volatile private var stopAsked = false
     private val _level = MutableStateFlow(0f)
     /** Niveau sonore de 0 à 1, mis à jour environ 10 fois par seconde. */
     val level: StateFlow<Float> = _level
@@ -44,8 +46,8 @@ class Recorder {
         var silentMs = 0
         var totalMs = 0
         heardSpeech = false
-        running = true
-        rec.startRecording()
+        running = !stopAsked
+        if (running) rec.startRecording()
         try {
             while (running && totalMs < 120_000) {
                 val n = rec.read(buf, 0, buf.size)
@@ -78,8 +80,15 @@ class Recorder {
         }
     }
 
+    /** À appeler juste avant record(), sur le fil principal. */
+    fun arm() {
+        stopAsked = false
+    }
+
     fun stop() {
+        stopAsked = true
         running = false
+        _level.value = 0f
     }
 
     private fun rms(buf: ByteArray, n: Int): Float {

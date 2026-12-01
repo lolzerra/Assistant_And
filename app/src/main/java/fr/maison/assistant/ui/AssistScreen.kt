@@ -1,5 +1,6 @@
 package fr.maison.assistant.ui
 
+import androidx.compose.ui.draw.clip
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -202,7 +203,10 @@ private fun VoiceBar(vm: ChatViewModel, onMic: () -> Unit, onKeyboard: () -> Uni
                 vm.busy -> FilledIconButton(onClick = vm::stop, modifier = Modifier.size(64.dp), shape = CircleShape) {
                     Icon(Icons.Default.Stop, "Arrêter la réponse", Modifier.size(30.dp))
                 }
-                vm.transcribing -> Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                vm.transcribing -> Box(Modifier.size(64.dp).clip(CircleShape).clickable(onClick = onMic), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                    Icon(Icons.Default.Close, "Annuler la transcription", Modifier.size(22.dp))
+                }
                 else -> FilledIconButton(
                     onClick = onMic, modifier = Modifier.size(64.dp), shape = CircleShape,
                     colors = if (vm.recording) IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.error)
