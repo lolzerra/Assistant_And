@@ -66,21 +66,22 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
 /** Zone de la bulle, collée au bord de l'écran : micro + particules derrière. */
-private val FIELD_W = 120.dp
-private val FIELD_H = 220.dp
+private val FIELD_W = 76.dp
+private val FIELD_H = 240.dp
 /** Distance du centre du micro au bord de l'écran. */
-private val MIC_INSET = 46.dp
-private val MIC = 64.dp
+private val MIC_INSET = 20.dp
+private val MIC = 38.dp
 private val MARGIN = 8.dp
 
 private val RED = Color(0xFFF0101E)
 private val INK = Color(0xFF111111)
+private val OUTLINE = Color(0xFF4A4A4A)
+private val ORANGE = Color(0xFFFF6A14)
 
 /**
  * Panneau épuré : un micro qui sort du bord de l'écran le plus proche, avec des particules derrière lui,
@@ -225,7 +226,7 @@ private fun MicField(vm: ChatViewModel, right: Boolean, gestures: Modifier, movi
             else -> 0.16f
         }
     )
-    val particles = remember { Particles(260, density.density) }
+    val particles = remember { Particles(240, density.density) }
     var frame by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) { while (true) withFrameNanos { frame = it } }
 
@@ -243,7 +244,7 @@ private fun MicField(vm: ChatViewModel, right: Boolean, gestures: Modifier, movi
             val inset = MIC_INSET.toPx()
             val cx = if (right) size.width - inset else inset
             particles.step(frame, size.width, size.height, cx, size.height / 2, right, energy)
-            drawIntoCanvas { particles.draw(it.nativeCanvas, RED, energy) }
+            drawIntoCanvas { particles.draw(it.nativeCanvas) }
         }
         val pulse = if (vm.recording) 1f + 0.12f * level else if (moving) 1.12f else 1f
         MicIcon(
@@ -256,7 +257,7 @@ private fun MicField(vm: ChatViewModel, right: Boolean, gestures: Modifier, movi
     }
 }
 
-/** Micro dessiné : capsule (rouge quand il écoute), arceau et pied noirs, liseré blanc pour rester lisible sur une carte sombre. */
+/** Micro dessiné : capsule (rouge quand il écoute), arceau et pied noirs, léger contour gris foncé pour une carte sombre. */
 @Composable
 private fun MicIcon(recording: Boolean, thinking: Boolean, modifier: Modifier) {
     var frame by remember { mutableLongStateOf(0L) }
@@ -272,15 +273,15 @@ private fun MicIcon(recording: Boolean, thinking: Boolean, modifier: Modifier) {
         val h = s * 0.50f
         val capTopLeft = Offset((s - w) / 2, s * 0.04f)
         val stroke = s * 0.085f
-        val halo = stroke + s * 0.07f
+        val halo = stroke + s * 0.05f
         val arcTopLeft = Offset(s * 0.20f, s * 0.20f)
         val arcSize = Size(s * 0.60f, s * 0.50f)
         val stemTop = Offset(s / 2, s * 0.70f)
         val stemBottom = Offset(s / 2, s * 0.94f)
-        // Liseré blanc
-        drawRoundRect(Color.White, capTopLeft - Offset(s * 0.035f, s * 0.035f), Size(w + s * 0.07f, h + s * 0.07f), CornerRadius(w))
-        drawArc(Color.White, 0f, 180f, false, arcTopLeft, arcSize, style = Stroke(halo, cap = StrokeCap.Round))
-        drawLine(Color.White, stemTop, stemBottom, halo, StrokeCap.Round)
+        // Léger contour gris foncé : se détache d'un fond noir sans faire de halo
+        drawRoundRect(OUTLINE, capTopLeft - Offset(s * 0.025f, s * 0.025f), Size(w + s * 0.05f, h + s * 0.05f), CornerRadius(w))
+        drawArc(OUTLINE, 0f, 180f, false, arcTopLeft, arcSize, style = Stroke(halo, cap = StrokeCap.Round))
+        drawLine(OUTLINE, stemTop, stemBottom, halo, StrokeCap.Round)
         // Micro
         drawArc(INK, 0f, 180f, false, arcTopLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
         drawLine(INK, stemTop, stemBottom, stroke, StrokeCap.Round)
@@ -306,7 +307,6 @@ private class Particles(private val count: Int, private val density: Float) {
     private var h = 0f
     private var cx = 0f
     private var cy = 0f
-    private var radius = 1f
     private var t = 0f
     private var lastFrame = 0L
     private var smoothEnergy = 0.2f
@@ -316,11 +316,10 @@ private class Particles(private val count: Int, private val density: Float) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
 
     private fun spawn(i: Int, edgeRight: Boolean) {
-        // Autour du micro, plus dense près de lui, un peu décalé vers le bord de l'écran.
-        val a = Random.nextFloat() * 2 * PI.toFloat()
-        val r = radius * sqrt(Random.nextFloat())
-        val x = cx + cos(a) * r * 0.75f + (if (edgeRight) 1 else -1) * radius * 0.15f
-        val y = cy + sin(a) * r * 1.25f
+        // Le long du bord de l'écran : serré contre le bord, étiré en hauteur, plus dense au niveau du micro.
+        val fromEdge = w * Random.nextFloat() * Random.nextFloat()
+        val x = if (edgeRight) w - fromEdge else fromEdge
+        val y = cy + (Random.nextFloat() + Random.nextFloat() + Random.nextFloat() - 1.5f) * h * 0.55f
         for (k in 0 until trail) { xs[i][k] = x; ys[i][k] = y }
         head[i] = 0
         filled[i] = 1
@@ -330,9 +329,9 @@ private class Particles(private val count: Int, private val density: Float) {
 
     fun step(frame: Long, width: Float, height: Float, centerX: Float, centerY: Float, edgeRight: Boolean, energy: Float) {
         if (frame == lastFrame) return
+        this.edgeRight = edgeRight
         val first = w == 0f
         w = width; h = height; cx = centerX; cy = centerY
-        radius = minOf(w, h) * 0.55f
         if (first) for (i in 0 until count) { spawn(i, edgeRight); age[i] = Random.nextInt(life[i]) }
         lastFrame = frame
         smoothEnergy += (energy - smoothEnergy) * 0.12f
@@ -348,7 +347,9 @@ private class Particles(private val count: Int, private val density: Float) {
             val n = sin(u * 1.7f + t * 0.6f) + sin(v * 2.3f - t * 0.4f) +
                 sin((u + v) * 1.1f + t * 0.9f) + 0.5f * sin(u * 3.7f - v * 2.9f + t * 1.4f)
             val ang = n * PI.toFloat()
-            val nx = x + cos(ang) * speed
+            // Courants surtout verticaux, et un léger rappel vers le bord : les filaments longent l'écran.
+            val toEdge = (if (edgeRight) w - x else -x) * 0.012f
+            val nx = x + cos(ang) * speed * 0.45f + toEdge
             val ny = y + sin(ang) * speed
             age[i]++
             if (age[i] > life[i] || nx < -4 || ny < -4 || nx > w + 4 || ny > h + 4) { spawn(i, edgeRight); continue }
@@ -359,15 +360,23 @@ private class Particles(private val count: Int, private val density: Float) {
         }
     }
 
-    fun draw(canvas: android.graphics.Canvas, color: Color, energy: Float) {
+    private var edgeRight = true
+
+    /** 0 au bord de l'écran et au niveau du micro, 1 loin du bord ou en haut / en bas de la zone. */
+    private fun distance(x: Float, y: Float): Float {
+        val dx = (if (edgeRight) w - x else x) / w
+        val dy = abs(y - cy) / (h / 2)
+        return sqrt(dx * dx * 1.2f + dy * dy)
+    }
+
+    fun draw(canvas: android.graphics.Canvas) {
         used.fill(0)
         for (i in 0 until count) {
             val n = filled[i]
             if (n < 2) continue
             val hi = head[i]
             val fade = sin(PI.toFloat() * age[i] / life[i]).coerceAtLeast(0f)
-            val d = hypot(xs[i][hi] - cx, ys[i][hi] - cy) / radius
-            val v = fade * (1f - d * 0.8f).coerceIn(0f, 1f)
+            val v = fade * (1f - distance(xs[i][hi], ys[i][hi]) * 0.9f).coerceIn(0f, 1f)
             val b = (v * buckets).toInt().coerceIn(0, buckets - 1)
             if (v < 0.05f) continue
             val arr = lines[b]
@@ -384,9 +393,15 @@ private class Particles(private val count: Int, private val density: Float) {
         paint.strokeWidth = density * (0.8f + 0.5f * smoothEnergy.coerceAtMost(1f))
         for (b in 0 until buckets) {
             if (used[b] == 0) continue
+            // Orange pâle en bordure de nuage, rouge vif au cœur.
+            val f = b / (buckets - 1f)
+            val c = Color(
+                ORANGE.red + (RED.red - ORANGE.red) * f, ORANGE.green + (RED.green - ORANGE.green) * f,
+                ORANGE.blue + (RED.blue - ORANGE.blue) * f,
+            )
             paint.color = android.graphics.Color.argb(
                 (255 * base * (b + 1) / buckets).toInt().coerceIn(0, 255),
-                (color.red * 255).toInt(), (color.green * 255).toInt(), (color.blue * 255).toInt(),
+                (c.red * 255).toInt(), (c.green * 255).toInt(), (c.blue * 255).toInt(),
             )
             canvas.drawLines(lines[b], 0, used[b], paint)
         }
