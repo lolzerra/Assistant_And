@@ -32,6 +32,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import fr.maison.assistant.ui.AssistScreen
+import fr.maison.assistant.ui.CompactAssist
+import android.os.Build
+import android.view.Gravity
+import android.view.WindowManager
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -55,9 +60,19 @@ class AssistActivity : ComponentActivity() {
         Journal.log("fenêtre assistant créée (restaurée : ${savedInstanceState != null}, verrouillé : ${keyguard.isKeyguardLocked})")
         setShowWhenLocked(true)
         enableEdgeToEdge()
+        expanded = savedInstanceState?.getBoolean("expanded") ?: false
+        applyWindow()
         setContent {
             MaterialTheme(colorScheme = MainActivity.Palette) {
                 if (locked) LockedSheet(onUnlock = ::unlockThenListen, onClose = { finish() })
+                else if (compact) CompactAssist(
+                    vm,
+                    screen = screenSize(),
+                    place = ::placeWindow,
+                    onMic = ::toggleMic,
+                    onExpand = { expanded = true; applyWindow() },
+                    onClose = { finish() },
+                )
                 else AssistScreen(
                     vm,
                     onClose = { finish() },
@@ -79,15 +94,77 @@ class AssistActivity : ComponentActivity() {
             freshConversation()
             unlockThenListen()
         }
-        else locked = keyguard.isKeyguardLocked
+        else { locked = keyguard.isKeyguardLocked; applyWindow() }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         Journal.log("fenêtre assistant rappelée (verrouillé : ${keyguard.isKeyguardLocked})")
+        expanded = false
+        applyWindow()
         freshConversation()
         unlockThenListen() // nouvel appui long alors que la fenêtre était encore ouverte
     }
+
+    // ---------- Panneau épuré (bulle micro) ----------
+
+    /** Le panneau complet a été demandé (glissé sur la bulle) : on y reste jusqu'au prochain appel. */
+    private var expanded by mutableStateOf(false)
+
+    /** Bulle affichée (figé par applyWindow, pour que la fenêtre et son contenu restent d'accord). */
+    private var compact by mutableStateOf(false)
+
+    /** Bulle seule plutôt que le panneau : selon le réglage, et jamais sur l'écran de verrouillage. */
+    private val wantCompact: Boolean
+        get() = !expanded && !locked && when (vm.prefs.compactPanel) {
+            2 -> true
+            1 -> NavMode.active
+            else -> false
+        }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("expanded", expanded)
+    }
+
+    /** Fenêtre réduite et sans voile sombre pour la bulle (le reste de l'écran reste à l'appli en dessous), plein écran sinon. */
+    private fun applyWindow() {
+        compact = wantCompact
+        vm.alwaysSendDictation = compact
+        val a = window.attributes
+        if (compact) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            a.width = WindowManager.LayoutParams.WRAP_CONTENT
+            a.height = WindowManager.LayoutParams.WRAP_CONTENT
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            a.dimAmount = 0.25f
+            a.width = WindowManager.LayoutParams.MATCH_PARENT
+            a.height = WindowManager.LayoutParams.MATCH_PARENT
+            a.gravity = Gravity.NO_GRAVITY
+            a.x = 0
+            a.y = 0
+        }
+        window.attributes = a
+    }
+
+    private fun placeWindow(gravity: Int, x: Int, y: Int) {
+        if (!compact) return
+        val a = window.attributes
+        if (a.gravity == gravity && a.x == x && a.y == y) return
+        a.gravity = gravity
+        a.x = x
+        a.y = y
+        window.attributes = a
+    }
+
+    /** Taille de l'écran entier, barres comprises (la fenêtre, elle, ne fait que la taille de la bulle). */
+    @Suppress("DEPRECATION")
+    private fun screenSize(): IntSize =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) windowManager.maximumWindowMetrics.bounds.let { IntSize(it.width(), it.height()) }
+        else android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }.let { IntSize(it.widthPixels, it.heightPixels) }
 
     /** Réglage « Nouvelle conversation à l'appel par raccourci » : chaque appui long repart de zéro. */
     private fun freshConversation() {
@@ -101,14 +178,17 @@ class AssistActivity : ComponentActivity() {
     private fun unlockThenListen() {
         if (!keyguard.isKeyguardLocked) {
             locked = false
+            applyWindow()
             listen()
             return
         }
         locked = true
+        applyWindow()
         keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
             override fun onDismissSucceeded() {
                 Journal.log("déverrouillé")
                 locked = false
+                applyWindow()
                 listen()
             }
 

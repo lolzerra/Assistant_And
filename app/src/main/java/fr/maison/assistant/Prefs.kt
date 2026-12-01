@@ -35,6 +35,22 @@ class Prefs(context: Context) {
         get() = p.getString("voice", "tom") ?: "tom"
         set(v) = p.edit().putString("voice", v).apply()
 
+    /** Panneau épuré (juste une bulle micro) : 0 jamais, 1 en mode navigation, 2 toujours. */
+    var compactPanel: Int
+        get() = p.getInt("compact_panel", 1)
+        set(v) = p.edit().putInt("compact_panel", v).apply()
+
+    /** Place de la bulle micro, en fraction de l'écran (x, y), retenue à part en portrait et en paysage. */
+    fun bubblePos(landscape: Boolean): Pair<Float, Float> {
+        val k = if (landscape) "bubble_land" else "bubble_port"
+        return Pair(p.getFloat("${k}_x", 1f), p.getFloat("${k}_y", if (landscape) 0.3f else 0.45f))
+    }
+
+    fun setBubblePos(landscape: Boolean, x: Float, y: Float) {
+        val k = if (landscape) "bubble_land" else "bubble_port"
+        p.edit().putFloat("${k}_x", x).putFloat("${k}_y", y).apply()
+    }
+
     /** Vitesse de lecture (1 = normale). */
     var voiceSpeed: Float
         get() = p.getFloat("voice_speed", 1f)

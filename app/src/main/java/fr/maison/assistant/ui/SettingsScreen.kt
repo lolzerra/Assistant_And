@@ -192,6 +192,7 @@ private fun NavigationTab(vm: ChatViewModel) {
     val scope = rememberCoroutineScope()
     var navWake by remember { mutableStateOf(p.navWakeWord) }
     var autoMic by remember { mutableStateOf(p.navAutoMic) }
+    var compact by remember { mutableStateOf(p.compactPanel) }
     var app by remember { mutableStateOf(p.navApp) }
     var status by remember { mutableStateOf<String?>(null) }
 
@@ -214,6 +215,14 @@ private fun NavigationTab(vm: ChatViewModel) {
     }
     Toggle("Micro rallumé après la réponse", "Pour enchaîner sans toucher l'écran, quand tu as parlé.", autoMic) {
         autoMic = it; p.navAutoMic = it
+    }
+
+    Section("Panneau épuré")
+    Hint("Juste une bulle micro par-dessus l'appli. Glisse-la vers le bas (la droite en paysage) pour le panneau complet.")
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(0 to "Jamais", 1 to "En navigation", 2 to "Toujours").forEach { (id, label) ->
+            FilterChip(selected = compact == id, onClick = { compact = id; p.compactPanel = id }, label = { Text(label) })
+        }
     }
 }
 

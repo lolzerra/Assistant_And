@@ -58,6 +58,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Conversation commencée avec un autre modèle que celui de l'appli (souvent sur le site) : avertissement permanent. */
     var modelWarning by mutableStateOf<String?>(null)
     private var sending: Job? = null
+    /** Bulle du panneau épuré : la dictée part toujours, il n'y a pas de zone de saisie. */
+    var alwaysSendDictation = false
     /** Conversation affichée ici ; l'autre fenêtre (appli ou assistant) peut en avoir changé entre-temps. */
     private var shown = 0
 
@@ -224,7 +226,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val text = api.transcribe(wav).trim()
                 if (text.isNotEmpty()) {
                     input = listOf(input.trim(), text).filter { it.isNotEmpty() }.joinToString(" ")
-                    if (prefs.sendAfterDictation && !holdDictation) send(fromVoice = true)
+                    if ((prefs.sendAfterDictation || alwaysSendDictation) && !holdDictation) send(fromVoice = true)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 notice = "Dictée annulée"
