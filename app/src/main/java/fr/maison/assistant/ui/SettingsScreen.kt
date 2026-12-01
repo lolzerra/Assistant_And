@@ -35,8 +35,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Slider
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -64,12 +67,12 @@ import fr.maison.assistant.Updater
 import fr.maison.assistant.WakeWord
 import kotlinx.coroutines.launch
 
-private val TABS = listOf("Général", "Navigation", "Autorisations", "Compte")
+private val TABS = listOf("Général", "Voix", "Navigation", "Autorisations", "Compte")
 
-/** Réglages en onglets. Chaque réglage est enregistré dès qu'on le change. */
+/** Réglages par rubrique, choisie dans un menu déroulant. Chaque réglage est enregistré dès qu'on le change. */
 @Composable
 fun SettingsScreen(vm: ChatViewModel, onClose: () -> Unit) {
-    var tab by rememberSaveable { mutableIntStateOf(if (vm.prefs.loggedIn) 0 else 3) }
+    var tab by rememberSaveable { mutableIntStateOf(if (vm.prefs.loggedIn) 0 else TABS.lastIndex) }
     var loggedIn by remember { mutableStateOf(vm.prefs.loggedIn) }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -78,18 +81,32 @@ fun SettingsScreen(vm: ChatViewModel, onClose: () -> Unit) {
                 if (loggedIn) IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour") }
                 Text("Réglages", fontWeight = FontWeight.SemiBold, fontSize = 20.sp, modifier = Modifier.padding(start = 12.dp))
             }
-            TabRow(selectedTabIndex = tab) {
-                TABS.forEachIndexed { i, title ->
-                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(title, fontSize = 13.sp, maxLines = 1) })
-                }
-            }
+            SectionMenu(tab) { tab = it }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (tab) {
                     0 -> GeneralTab(vm)
-                    1 -> NavigationTab(vm)
-                    2 -> PermissionsTab()
+                    1 -> VoiceTab(vm)
+                    2 -> NavigationTab(vm)
+                    3 -> PermissionsTab()
                     else -> AccountTab(vm, loggedIn) { loggedIn = it }
                 }
+            }
+        }
+    }
+}
+
+/** Menu déroulant des rubriques, sous le titre. */
+@Composable
+private fun SectionMenu(selected: Int, onSelect: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        OutlinedButton(onClick = { open = true }, Modifier.fillMaxWidth()) {
+            Text(TABS[selected], Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            Icon(Icons.Filled.ArrowDropDown, "Choisir une rubrique")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            TABS.forEachIndexed { i, title ->
+                DropdownMenuItem(text = { Text(title) }, onClick = { onSelect(i); open = false })
             }
         }
     }
@@ -105,7 +122,6 @@ private fun GeneralTab(vm: ChatViewModel) {
     var think by remember { mutableStateOf(p.think) }
     var web by remember { mutableStateOf(p.web) }
     var speak by remember { mutableStateOf(p.speak) }
-    var voice by remember { mutableStateOf(p.voice) }
     var autoSend by remember { mutableStateOf(p.sendAfterDictation) }
     var newOnShortcut by remember { mutableStateOf(p.newOnShortcut) }
     var wake by remember { mutableStateOf(p.wakeWord) }
@@ -124,17 +140,35 @@ private fun GeneralTab(vm: ChatViewModel) {
     Toggle("Réflexion", "Réfléchit avant de répondre : plus juste, plus lent.", think) { think = it; p.think = it }
     Toggle("Recherche sur internet", "Peut chercher sur le web pendant la réponse.", web) { web = it; p.web = it }
 
-    Section("Voix")
+    Section("Lecture et dictée")
     Toggle("Lire les réponses", "Lecture à voix haute (toujours après une question à l'oral).", speak) { speak = it; p.speak = it }
-    VoicePicker(voice) { chosen ->
-        voice = chosen
-        p.voice = chosen
-        vm.speaker.speak("Bonjour, je suis ton assistant. Voici ma voix.")
-    }
     Toggle("Envoyer dès la fin de la dictée", "Sinon, le texte attend dans la zone de saisie.", autoSend) { autoSend = it; p.sendAfterDictation = it }
     Toggle("Nouvelle conversation au raccourci", "Le panneau repart de zéro à chaque appel.", newOnShortcut) {
         newOnShortcut = it; p.newOnShortcut = it
     }
+}
+
+// ---------- Voix ----------
+
+@Composable
+private fun VoiceTab(vm: ChatViewModel) {
+    val p = vm.prefs
+    var voice by remember { mutableStateOf(p.voice) }
+    var speed by remember { mutableStateOf(p.voiceSpeed) }
+    var volume by remember { mutableStateOf(p.voiceVolume) }
+    fun sample() = vm.speaker.speak("Bonjour, je suis ton assistant. Voici ma voix.")
+
+    Section("Voix", first = true)
+    VoicePicker(voice) { chosen -> voice = chosen; p.voice = chosen; sample() }
+
+    Section("Vitesse : ${"%.1f".format(speed).replace('.', ',')}×")
+    Hint("Plus lent à gauche, plus rapide à droite.")
+    Slider(speed, { speed = Math.round(it * 10) / 10f; p.voiceSpeed = speed }, valueRange = 0.6f..1.6f, steps = 9,
+        onValueChangeFinished = ::sample)
+
+    Section("Volume : ${(volume * 100).toInt()} %")
+    Hint("Par rapport au volume multimédia du téléphone.")
+    Slider(volume, { volume = it; p.voiceVolume = it }, valueRange = 0.2f..1f, onValueChangeFinished = ::sample)
 }
 
 /** État en direct de l'écoute et dernières détections. */

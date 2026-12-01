@@ -111,7 +111,11 @@ class Speaker(private val context: Context, private val api: Api, private val sc
             mp.setOnCompletionListener { done.complete(Unit) }
             mp.setOnErrorListener { _, _, _ -> done.complete(Unit); true }
             mp.prepare()
+            val prefs = Prefs(context)
+            mp.setVolume(prefs.voiceVolume, prefs.voiceVolume)
             mp.start()
+            // Vitesse sans changer la hauteur de la voix.
+            if (prefs.voiceSpeed != 1f) mp.playbackParams = mp.playbackParams.setSpeed(prefs.voiceSpeed).setPitch(1f)
         } catch (e: Exception) { // morceau illisible : on passe au suivant au lieu de faire planter l'appli
             Journal.log("lecture voix impossible : $e")
             mp.release()

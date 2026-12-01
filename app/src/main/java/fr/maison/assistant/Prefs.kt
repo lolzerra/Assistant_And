@@ -34,6 +34,16 @@ class Prefs(context: Context) {
     var voice: String
         get() = p.getString("voice", "tom") ?: "tom"
         set(v) = p.edit().putString("voice", v).apply()
+
+    /** Vitesse de lecture (1 = normale). */
+    var voiceSpeed: Float
+        get() = p.getFloat("voice_speed", 1f)
+        set(v) = p.edit().putFloat("voice_speed", v).apply()
+
+    /** Volume de la voix, relatif au volume multimédia du téléphone (1 = plein). */
+    var voiceVolume: Float
+        get() = p.getFloat("voice_volume", 1f)
+        set(v) = p.edit().putFloat("voice_volume", v).apply()
     var newOnShortcut: Boolean
         get() = p.getBoolean("new_on_shortcut", true)
         set(v) = p.edit().putBoolean("new_on_shortcut", v).apply()
