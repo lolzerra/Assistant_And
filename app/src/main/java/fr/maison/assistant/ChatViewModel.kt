@@ -181,6 +181,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Dictée ----------
 
     private var micJob: kotlinx.coroutines.Job? = null
+    /** Passage au clavier pendant la dictée : ce qui a été dit va dans la zone de texte, sans envoi. */
+    private var holdDictation = false
+
+    fun dictationToKeyboard() {
+        if (recording || transcribing) holdDictation = true
+        if (recording) {
+            recorder.stop()
+            recording = false
+        }
+    }
 
     fun toggleRecording() {
         if (recording) {
@@ -196,6 +206,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         speaker.stop()
         recording = true
+        holdDictation = false
         recorder.arm()
         val previous = micJob
         val micKey = Any()
@@ -213,7 +224,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val text = api.transcribe(wav).trim()
                 if (text.isNotEmpty()) {
                     input = listOf(input.trim(), text).filter { it.isNotEmpty() }.joinToString(" ")
-                    if (prefs.sendAfterDictation) send(fromVoice = true)
+                    if (prefs.sendAfterDictation && !holdDictation) send(fromVoice = true)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 notice = "Dictée annulée"

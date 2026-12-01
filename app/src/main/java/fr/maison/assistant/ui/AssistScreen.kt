@@ -1,5 +1,6 @@
 package fr.maison.assistant.ui
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.draw.clip
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -119,15 +120,16 @@ fun AssistScreen(vm: ChatViewModel, onClose: () -> Unit, onOpenApp: () -> Unit, 
                 }
             }
         } else {
-            Column(Modifier.fillMaxSize()) {
+            // Le clavier fait remonter tout le panneau (et le réduit s'il manque de place), pas seulement son contenu.
+            Column(Modifier.fillMaxSize().imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth().then(outside), contentAlignment = Alignment.BottomCenter) { shotButton() }
                 Surface(
-                    Modifier.fillMaxWidth().height(sheetHeight),
+                    Modifier.fillMaxWidth().heightIn(max = sheetHeight).fillMaxHeight(),
                     shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 3.dp,
                 ) {
-                    Panel(vm, keyboard, { keyboard = it }, onOpenApp, onMic, Modifier.navigationBarsPadding().imePadding())
+                    Panel(vm, keyboard, { keyboard = it }, onOpenApp, onMic, Modifier.navigationBarsPadding())
                 }
             }
         }
@@ -146,7 +148,7 @@ private fun Panel(vm: ChatViewModel, keyboard: Boolean, setKeyboard: (Boolean) -
         }
         Attachments(vm)
         if (keyboard) KeyboardBar(vm, onMic = onMic, onVoice = { setKeyboard(false) })
-        else VoiceBar(vm, onMic = onMic, onKeyboard = { setKeyboard(true) })
+        else VoiceBar(vm, onMic = onMic, onKeyboard = { vm.dictationToKeyboard(); setKeyboard(true) })
     }
 }
 
