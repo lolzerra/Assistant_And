@@ -413,6 +413,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         pending = !ev.optBoolean("done"), actions = actions.toList(), phases = shownPhases(), reading = reading())
                 }
                 voice?.finish(reply)
+                // Mode navigation : le micro se rallume quand la réponse a fini d'être lue (si l'assistant est à l'écran).
+                if (fromVoice && voice != null && NavMode.active && prefs.navAutoMic) viewModelScope.launch {
+                    voice.awaitEnd(180_000)
+                    kotlinx.coroutines.delay(300)
+                    if (NavMode.active && !busy && !recording && !transcribing && (WakeWord.windowVisible || WakeWord.appVisible) &&
+                        PhoneActions.has(getApplication(), android.Manifest.permission.RECORD_AUDIO)) toggleRecording()
+                }
                 // Réveil, appli, itinéraire… : exécutés une fois la réponse lue à voix haute, sinon l'appli ouverte
                 // passerait devant et couperait la voix. Appels et SMS attendent un appui.
                 val toRun = actions.filter { !it.needsConfirm && (it.status == null || it.later) }

@@ -31,6 +31,8 @@ object WakeWord {
     /** Mot entendu alors que la fenêtre de l'assistant est déjà ouverte : elle lance l'écoute. */
     val heard = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     @Volatile var windowVisible = false
+    /** L'appli plein écran est au premier plan (le micro n'enregistre pas en arrière-plan). */
+    @Volatile var appVisible = false
 
     /** État affiché dans les réglages : « À l'écoute », « Téléchargement du modèle 35 % »… */
     var state by mutableStateOf("")
@@ -60,7 +62,7 @@ object WakeWord {
     fun voiceStart() { voice.incrementAndGet(); service?.pauseNow(wait = false) }
     fun voiceEnd() { voice.decrementAndGet(); service?.wake() }
 
-    fun wanted(context: Context) = Prefs(context).wakeWord || (NavMode.active && !offInNav)
+    fun wanted(context: Context) = Prefs(context).let { it.wakeWord || (NavMode.active && it.navWakeWord && !offInNav) }
 
     /** Démarre ou arrête le service selon les réglages et le mode navigation. À appeler appli au premier plan. */
     fun refresh(context: Context) {

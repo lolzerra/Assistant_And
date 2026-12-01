@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        WakeWord.appVisible = true
         Journal.log("appli visible")
         vm.syncAlertKey()
         vm.syncConversation()
@@ -78,6 +79,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        WakeWord.appVisible = false
         Journal.log("appli en arrière-plan")
         if (!isChangingConfigurations) vm.speaker.stop() // l'appli passe en arrière-plan : on se tait (pas à la rotation)
     }

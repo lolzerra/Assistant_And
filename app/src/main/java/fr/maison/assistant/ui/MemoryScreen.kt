@@ -62,9 +62,8 @@ fun MemorySettings(vm: ChatViewModel) {
         if (!open && vm.prefs.loggedIn) runCatching { vm.api.memoryProposals().size }.onSuccess { waiting = it }
     }
 
-    Text("Ce que les modèles retiennent de toi d'une conversation à l'autre (commun avec le site). " +
-        "Seuls tes messages et leurs réponses sont relus, jamais tes notifications ni tes documents.",
-        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+    Text("Ce que l'assistant retient de toi d'une conversation à l'autre (commun avec le site).",
+        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Mémoire activée", Modifier.weight(1f))
         Switch(checked = enabled == true, enabled = enabled != null, onCheckedChange = { on ->

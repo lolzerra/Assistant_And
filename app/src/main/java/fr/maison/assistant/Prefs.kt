@@ -44,6 +44,13 @@ class Prefs(context: Context) {
         get() = p.getBoolean("wake_word", false)
         set(v) = p.edit().putBoolean("wake_word", v).apply()
 
+    var navWakeWord: Boolean  // « Ho Filipe » actif d'office en mode navigation
+        get() = p.getBoolean("nav_wake_word", true)
+        set(v) = p.edit().putBoolean("nav_wake_word", v).apply()
+    var navAutoMic: Boolean  // en mode navigation, le micro se rallume à la fin de la réponse lue
+        get() = p.getBoolean("nav_auto_mic", true)
+        set(v) = p.edit().putBoolean("nav_auto_mic", v).apply()
+
     var navApp: String  // appli du mode navigation lancé à la main : "maps" ou "waze"
         get() = p.getString("nav_app", "maps") ?: "maps"
         set(v) = p.edit().putString("nav_app", v).apply()
