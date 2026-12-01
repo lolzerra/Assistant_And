@@ -1,7 +1,19 @@
 package fr.maison.assistant.ui
 
 import android.graphics.Paint
+import android.os.Build
 import android.view.Gravity
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextOverflow
 import android.view.MotionEvent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -214,7 +226,7 @@ private enum class Gesture { NONE, MOVE, SWIPE }
 
 // ---------- Micro et particules ----------
 
-/** Zone collée au bord : particules rouges qui tourbillonnent derrière le micro, plus vives quand il écoute. */
+/** Zone collée au bord : particules rouges qui tourbillonnent derrière le micro pendant l'écoute, puis s'endorment. */
 @Composable
 private fun MicField(vm: ChatViewModel, right: Boolean, gestures: Modifier, moving: Boolean) {
     val density = LocalDensity.current
@@ -222,13 +234,20 @@ private fun MicField(vm: ChatViewModel, right: Boolean, gestures: Modifier, movi
     val energy by rememberUpdatedState(
         when {
             vm.recording -> 0.55f + 0.9f * level
-            vm.transcribing || vm.busy -> 0.4f
-            else -> 0.16f
+            else -> 0.1f
         }
     )
     val particles = remember { Particles(240, density.density) }
+    // Éveil des particules : vives en écoute ; 10 s après, elles s'endorment doucement puis l'animation s'arrête
+    // (plus aucun calcul ni dessin : pas de batterie dépensée pendant un long trajet).
+    val awake = remember { Animatable(1f) }
+    LaunchedEffect(vm.recording) {
+        if (vm.recording) awake.animateTo(1f, tween(300))
+        else { delay(10_000); awake.animateTo(0f, tween(3000, easing = FastOutSlowInEasing)) }
+    }
+    val running = awake.value > 0f
     var frame by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) { while (true) withFrameNanos { frame = it } }
+    LaunchedEffect(running) { while (running) withFrameNanos { frame = it } }
 
     // Sortie du bord à l'apparition.
     val slide = remember { Animatable(1f) }
@@ -243,8 +262,10 @@ private fun MicField(vm: ChatViewModel, right: Boolean, gestures: Modifier, movi
         Canvas(Modifier.fillMaxSize()) {
             val inset = MIC_INSET.toPx()
             val cx = if (right) size.width - inset else inset
-            particles.step(frame, size.width, size.height, cx, size.height / 2, right, energy)
-            drawIntoCanvas { particles.draw(it.nativeCanvas) }
+            if (awake.value > 0f) {
+                particles.step(frame, size.width, size.height, cx, size.height / 2, right, energy * (0.3f + 0.7f * awake.value))
+                drawIntoCanvas { particles.draw(it.nativeCanvas, awake.value) }
+            }
         }
         val pulse = if (vm.recording) 1f + 0.12f * level else if (moving) 1.12f else 1f
         MicIcon(
@@ -369,7 +390,7 @@ private class Particles(private val count: Int, private val density: Float) {
         return sqrt(dx * dx * 1.2f + dy * dy)
     }
 
-    fun draw(canvas: android.graphics.Canvas) {
+    fun draw(canvas: android.graphics.Canvas, opacity: Float) {
         used.fill(0)
         for (i in 0 until count) {
             val n = filled[i]
@@ -389,7 +410,7 @@ private class Particles(private val count: Int, private val density: Float) {
                 k = k2
             }
         }
-        val base = (0.25f + 0.75f * smoothEnergy.coerceAtMost(1f))
+        val base = (0.25f + 0.75f * smoothEnergy.coerceAtMost(1f)) * opacity
         paint.strokeWidth = density * (0.8f + 0.5f * smoothEnergy.coerceAtMost(1f))
         for (b in 0 until buckets) {
             if (used[b] == 0) continue
@@ -410,8 +431,8 @@ private class Particles(private val count: Int, private val density: Float) {
 
 // ---------- Conversation ----------
 
-private val QUESTION_BG = Color(0xFFF6F6F6).copy(alpha = 0.86f)
-private val ANSWER_BG = Color(0xFFF2F1FD).copy(alpha = 0.86f)
+private val QUESTION_BG = Color(0xFFF6F6F6).copy(alpha = 0.62f)
+private val ANSWER_BG = Color(0xFFF2F1FD).copy(alpha = 0.62f)
 private val LightConversation = lightColorScheme(onBackground = INK, onSurface = INK, onSurfaceVariant = Color(0xFF555555))
 
 /** Question puis réponse, en bulles claires presque transparentes, texte noir. Un appui les masque. */
@@ -419,19 +440,17 @@ private val LightConversation = lightColorScheme(onBackground = INK, onSurface =
 private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, width: Dp, maxHeight: Dp, onDismiss: () -> Unit) {
     val question = vm.messages.lastOrNull { it.user }
     val answer = vm.messages.lastOrNull()?.takeIf { !it.user }
-    val scroll = rememberScrollState()
-    LaunchedEffect(answer?.text?.length) { scroll.animateScrollTo(scroll.maxValue) }
     MaterialTheme(colorScheme = LightConversation) {
         Column(
             Modifier.widthIn(max = width).heightIn(max = maxHeight).padding(vertical = 12.dp)
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
-                .verticalScroll(scroll),
+                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
             horizontalAlignment = if (right) Alignment.End else Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (exchange) {
                 Bubble(QUESTION_BG, Modifier.padding(start = if (right) 40.dp else 0.dp, end = if (right) 0.dp else 40.dp)) {
-                    Text(if (vm.transcribing) "…" else question?.text.orEmpty(), color = INK, fontSize = 15.sp)
+                    Text(if (vm.transcribing) "…" else question?.text.orEmpty(), color = INK, fontSize = 15.sp,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
                 Bubble(ANSWER_BG, Modifier.padding(start = if (right) 0.dp else 40.dp, end = if (right) 60.dp else 0.dp)) {
                     AnswerContent(vm, answer)
@@ -466,9 +485,52 @@ private fun AnswerContent(vm: ChatViewModel, answer: Msg?) {
         }
     } else if (answer != null) {
         Column {
-            RichText(vm, answer.text)
+            FadingTop { RichText(vm, answer.text) }
             answer.actions.forEach { PhoneCard(it) }
             answer.error?.let { Text("⚠ $it", color = Color(0xFFB00020), fontSize = 13.sp) }
+        }
+    }
+}
+
+/**
+ * Réponse longue : la bulle grandit jusqu'à environ 4 lignes, puis montre toujours la fin du texte ;
+ * les lignes du haut s'effacent dans un flou (flou à partir d'Android 12, simple fondu avant).
+ */
+@Composable
+private fun FadingTop(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val maxH = with(density) { 112.sp.toDp() }
+    val limit = with(density) { maxH.toPx() }
+    val strip = with(density) { 34.sp.toPx() }
+    var overflow by remember { mutableStateOf(false) }
+    Box(Modifier.heightIn(max = maxH).clipToBounds()) {
+        // Texte net, effacé en haut.
+        Box(
+            Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true)
+                .onSizeChanged { overflow = it.height > limit + 1 }
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    if (overflow) {
+                        val top = size.height - limit
+                        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = top, endY = top + strip),
+                            blendMode = BlendMode.DstIn)
+                    }
+                },
+        ) { content() }
+        // Copie floue de la bande du haut, qui prend le relais du texte net.
+        if (overflow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Box(Modifier.matchParentSize().clipToBounds()) {
+            Box(
+                Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true)
+                    .blur(4.dp, BlurredEdgeTreatment.Unbounded)
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        val top = size.height - limit
+                        clipRect(top = top, bottom = top + strip) { this@drawWithContent.drawContent() }
+                        drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Black, Color.Transparent), startY = top, endY = top + strip),
+                            blendMode = BlendMode.DstIn)
+                    },
+            ) { content() }
         }
     }
 }
