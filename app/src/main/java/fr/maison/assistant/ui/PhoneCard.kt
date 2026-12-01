@@ -32,21 +32,25 @@ import fr.maison.assistant.PhoneActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Sous une réponse : résultat d'une action sur le téléphone, ou confirmation d'un appel / d'un SMS. */
+/**
+ * Sous une réponse : résultat d'une action sur le téléphone, ou confirmation d'un appel / d'un SMS.
+ * [compact] (bulle du panneau épuré) : sans cadre, juste le message, le destinataire et le bouton.
+ */
 @Composable
-fun PhoneCard(a: PhoneAction) {
+fun PhoneCard(a: PhoneAction, compact: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     Surface(
         Modifier.fillMaxWidth().padding(top = 6.dp),
         shape = RoundedCornerShape(12.dp),
-        color = colors.surfaceVariant,
+        color = if (compact) androidx.compose.ui.graphics.Color.Transparent else colors.surfaceVariant,
+        contentColor = if (compact) colors.onBackground else colors.onSurfaceVariant,
     ) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(if (compact) 0.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val status = a.status
             when {
                 status != null -> Text(status, fontSize = 14.sp, color = if (status.startsWith("⚠")) colors.error else colors.onSurface)
-                a.name == "telephone_repondre" -> ConfirmReply(a)
-                a.needsConfirm -> ConfirmContact(a)
+                a.name == "telephone_repondre" -> ConfirmReply(a, compact)
+                a.needsConfirm -> ConfirmContact(a, compact)
                 else -> Text("…", color = colors.onSurfaceVariant)
             }
         }
@@ -55,7 +59,7 @@ fun PhoneCard(a: PhoneAction) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConfirmContact(a: PhoneAction) {
+private fun ConfirmContact(a: PhoneAction, compact: Boolean) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val sms = a.name == "telephone_sms"
@@ -87,9 +91,26 @@ private fun ConfirmContact(a: PhoneAction) {
         }
     }
 
+    val list = contacts
+    if (compact) {
+        // « message »  /  au 06 12 34 56 78.  /  [Envoyer]
+        Text(if (sms) "« ${a.arg("message")} »" else "Appeler $query", fontSize = 15.sp)
+        when {
+            !canRead -> Button(onClick = { askContacts.launch(Manifest.permission.READ_CONTACTS) }) { Text("Autoriser les contacts") }
+            list == null -> Text("…", fontSize = 13.sp)
+            list.isEmpty() -> Text("⚠ Aucun numéro pour « $query »", fontSize = 13.sp, color = colors.error)
+            else -> list.forEach { c ->
+                Text("au ${if (list.size > 1 || !PhoneActions.isNumber(query)) "${c.name} · " else ""}${c.number}.", fontSize = 15.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = { act(c) }) { Text(if (sms) "Envoyer" else "Appeler") }
+                    TextButton(onClick = { a.status = if (sms) "SMS annulé" else "Appel annulé" }) { Text("Annuler") }
+                }
+            }
+        }
+        return
+    }
     Text(if (sms) "💬 SMS à « $query »" else "📞 Appeler « $query »", fontSize = 14.sp)
     if (sms) Text("« ${a.arg("message")} »", fontSize = 14.sp, color = colors.onSurfaceVariant)
-    val list = contacts
     when {
         !canRead -> Button(onClick = { askContacts.launch(Manifest.permission.READ_CONTACTS) }) { Text("Autoriser l'accès aux contacts") }
         list == null -> Text("Recherche dans les contacts…", fontSize = 13.sp, color = colors.onSurfaceVariant)
@@ -106,11 +127,24 @@ private fun ConfirmContact(a: PhoneAction) {
 }
 
 /** Réponse à une notification (WhatsApp, SMS…) : part seulement après un appui. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConfirmReply(a: PhoneAction) {
+private fun ConfirmReply(a: PhoneAction, compact: Boolean) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val target = remember { PhoneActions.replyTarget(context, a) }
+    if (compact) {
+        Text("« ${a.arg("message")} »", fontSize = 15.sp)
+        if (target == null) Text("⚠ Notification introuvable", fontSize = 13.sp, color = colors.error)
+        else {
+            Text("à $target.", fontSize = 15.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(onClick = { a.status = PhoneActions.reply(context, a) }) { Text("Envoyer") }
+                TextButton(onClick = { a.status = "Réponse annulée" }) { Text("Annuler") }
+            }
+        }
+        return
+    }
     Text("💬 Répondre à ${target ?: "« ${a.arg("notification")} »"}", fontSize = 14.sp)
     Text("« ${a.arg("message")} »", fontSize = 14.sp, color = colors.onSurfaceVariant)
     if (target == null) {

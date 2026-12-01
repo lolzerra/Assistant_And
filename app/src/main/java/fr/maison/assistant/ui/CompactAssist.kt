@@ -147,13 +147,17 @@ fun CompactAssist(
         if (vm.notice != null && !vm.recording) { noticeShown = true; delay(4000); noticeShown = false }
     }
     val showConv = drag == null && (convOpen || (noticeShown && vm.notice != null))
+    // Grande vue d'une réponse longue (appui dessus) : question en haut, réponse sur toute la hauteur, qui défile.
+    var big by remember { mutableStateOf(false) }
+    if (!convOpen && big) big = false
 
     val below = top + fh / 2 < screen.height / 2
     val side = if (right) Gravity.END else Gravity.START
-    LaunchedEffect(drag, top, right, showConv, screen) {
+    LaunchedEffect(drag, top, right, showConv, big, screen) {
         val d = drag
         when {
             d != null -> place(Gravity.TOP or Gravity.START, d.x.toInt(), d.y.toInt())
+            showConv && big -> place(Gravity.TOP or side, 0, (m * 4).toInt())
             !showConv -> place(Gravity.TOP or side, 0, top.toInt())
             else -> place((if (below) Gravity.TOP else Gravity.BOTTOM) or side, 0,
                 (if (below) top else screen.height - top - fh).toInt())
@@ -218,11 +222,22 @@ fun CompactAssist(
         true
     }
 
-    val field: @Composable () -> Unit = { MicField(vm, right, gestures, moving = mode == Gesture.MOVE) }
-    val conv: @Composable () -> Unit = {
-        if (showConv) Conversation(vm, convOpen, right, convWidth, convHeight) { convOpen = false; noticeShown = false }
+    val bigView = showConv && big
+    val field: @Composable () -> Unit = {
+        // Grande vue : la fenêtre part du haut de l'écran, le micro garde sa place.
+        Box(if (bigView) Modifier.padding(top = with(density) { (top - m * 4).toDp() }) else Modifier) {
+            MicField(vm, right, gestures, moving = mode == Gesture.MOVE)
+        }
     }
-    Row(verticalAlignment = if (below) Alignment.Top else Alignment.Bottom) {
+    val conv: @Composable () -> Unit = {
+        if (showConv) Conversation(
+            vm, convOpen, right, big,
+            width = if (big) with(density) { (screen.width - fw - m).toDp() }.coerceAtMost(560.dp) else convWidth,
+            maxHeight = if (big) with(density) { (screen.height - m * 8).toDp() } else convHeight,
+            onBig = { big = it },
+        ) { convOpen = false; noticeShown = false }
+    }
+    Row(verticalAlignment = if (below || bigView) Alignment.Top else Alignment.Bottom) {
         if (right) { conv(); field() } else { field(); conv() }
     }
 }
@@ -454,7 +469,9 @@ private val LocalConv = staticCompositionLocalOf { LightConv }
 
 /** Question puis réponse, en bulles claires presque transparentes, texte noir. Un appui les masque. */
 @Composable
-private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, width: Dp, maxHeight: Dp, onDismiss: () -> Unit) {
+private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, big: Boolean, width: Dp, maxHeight: Dp,
+                         onBig: (Boolean) -> Unit, onDismiss: () -> Unit) {
+    var long by remember { mutableStateOf(false) }
     val dark = when (vm.prefs.bubbleTheme) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
     val c = if (dark) DarkConv else LightConv
     val question = vm.messages.lastOrNull { it.user }
@@ -462,17 +479,32 @@ private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, w
     CompositionLocalProvider(LocalConv provides c) { MaterialTheme(colorScheme = c.scheme) {
         Column(
             Modifier.widthIn(max = width).heightIn(max = maxHeight).padding(vertical = 12.dp)
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
+                .clickable(remember { MutableInteractionSource() }, indication = null) { if (big) onBig(false) else onDismiss() },
             horizontalAlignment = if (right) Alignment.End else Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (exchange) {
+            if (exchange && big) {
+                // Question : 5 lignes au plus, puis elle défile ; réponse : toute la hauteur restante, qui défile.
+                val fiveLines = with(LocalDensity.current) { (5 * 21).sp.toDp() } + BUBBLE_PAD * 2
+                Bubble(c.question, Modifier.padding(start = if (right) 40.dp else 0.dp, end = if (right) 0.dp else 40.dp)
+                    .heightIn(max = fiveLines)) {
+                    Box(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(question?.text.orEmpty(), color = c.text, fontSize = 15.sp)
+                    }
+                }
+                Bubble(c.answer, Modifier.weight(1f, fill = false)) {
+                    Box(Modifier.verticalScroll(rememberScrollState())) { AnswerContent(vm, answer, full = true) }
+                }
+            } else if (exchange) {
                 Bubble(c.question, Modifier.padding(start = if (right) 40.dp else 0.dp, end = if (right) 0.dp else 40.dp)) {
                     Text(if (vm.transcribing) "…" else question?.text.orEmpty(), color = c.text, fontSize = 15.sp,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
-                Bubble(c.answer, Modifier.padding(start = if (right) 0.dp else 40.dp, end = if (right) 60.dp else 0.dp), top = 0.dp) {
-                    AnswerContent(vm, answer)
+                // Appui sur une réponse coupée : grande vue. Sinon l'appui masque la conversation, comme ailleurs.
+                Bubble(c.answer, Modifier.padding(start = if (right) 0.dp else 40.dp, end = if (right) 60.dp else 0.dp)
+                    .clickable(remember { MutableInteractionSource() }, indication = null) { if (long) onBig(true) else onDismiss() },
+                    top = 0.dp) {
+                    AnswerContent(vm, answer, full = false) { long = it }
                 }
             }
             vm.notice?.let { Bubble(c.answer, Modifier) { Text(it, color = c.error, fontSize = 14.sp) } }
@@ -489,7 +521,7 @@ private fun Bubble(color: Color, modifier: Modifier, top: Dp = BUBBLE_PAD, conte
 
 /** Roue et étape en cours (« Lecture de la conversation… », « Luminosité… »), puis la réponse. */
 @Composable
-private fun AnswerContent(vm: ChatViewModel, answer: Msg?) {
+private fun AnswerContent(vm: ChatViewModel, answer: Msg?, full: Boolean, onLong: (Boolean) -> Unit = {}) {
     val c = LocalConv.current
     val waiting = vm.transcribing || answer == null || (answer.pending && answer.text.isEmpty())
     if (waiting) {
@@ -500,13 +532,22 @@ private fun AnswerContent(vm: ChatViewModel, answer: Msg?) {
                     vm.transcribing -> "Transcription"
                     else -> answer?.steps?.lastOrNull() ?: answer?.phases?.lastOrNull()?.substringBefore(" ·") ?: "Envoi"
                 } + "…",
-                color = c.soft, fontSize = 14.sp,
+                color = c.soft, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
     } else if (answer != null) {
+        // SMS / appel à confirmer : juste le message, le destinataire et le bouton, sans le reste.
+        val toConfirm = answer.actions.filter { it.needsConfirm && it.status == null }
+        if (toConfirm.isNotEmpty()) {
+            Column(Modifier.padding(top = if (full) 0.dp else BUBBLE_PAD)) { toConfirm.forEach { PhoneCard(it, compact = true) } }
+            return
+        }
         Column {
-            FadingTop(BUBBLE_PAD) { RichText(vm, answer.text) }
-            answer.actions.forEach { PhoneCard(it) }
+            if (full) RichText(vm, answer.text) else FadingTop(BUBBLE_PAD, onLong) { RichText(vm, answer.text) }
+            // Résultats des actions : seulement ceux des confirmations et les erreurs (pas la liste des outils).
+            answer.actions.filter { it.needsConfirm || it.status?.startsWith("⚠") == true }.forEach { a ->
+                a.status?.let { Text(it, fontSize = 13.sp, color = if (it.startsWith("⚠")) c.error else c.soft) }
+            }
             answer.error?.let { Text("⚠ $it", color = c.error, fontSize = 13.sp) }
         }
     }
@@ -517,7 +558,7 @@ private fun AnswerContent(vm: ChatViewModel, answer: Msg?) {
  * les lignes du haut s'effacent dans un flou (flou à partir d'Android 12, simple fondu avant).
  */
 @Composable
-private fun FadingTop(topPad: Dp, content: @Composable () -> Unit) {
+private fun FadingTop(topPad: Dp, onOverflow: (Boolean) -> Unit, content: @Composable () -> Unit) {
     val density = LocalDensity.current
     // La marge du haut de la bulle fait partie de la zone : le texte qui déborde monte jusqu'au bord de la bulle.
     val maxH = with(density) { 112.sp.toDp() } + topPad
@@ -528,7 +569,7 @@ private fun FadingTop(topPad: Dp, content: @Composable () -> Unit) {
         // Texte net, effacé en haut.
         Box(
             Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true)
-                .onSizeChanged { overflow = it.height > limit + 1 }
+                .onSizeChanged { overflow = it.height > limit + 1; onOverflow(overflow) }
                 .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                 .drawWithContent {
                     drawContent()
