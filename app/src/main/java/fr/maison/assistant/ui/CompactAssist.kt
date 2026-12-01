@@ -38,6 +38,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -89,6 +93,7 @@ private val FIELD_H = 240.dp
 private val MIC_INSET = 20.dp
 private val MIC = 38.dp
 private val MARGIN = 8.dp
+private val BUBBLE_PAD = 13.dp
 
 private val RED = Color(0xFFF0101E)
 private val INK = Color(0xFF111111)
@@ -431,16 +436,30 @@ private class Particles(private val count: Int, private val density: Float) {
 
 // ---------- Conversation ----------
 
-private val QUESTION_BG = Color(0xFFF6F6F6).copy(alpha = 0.62f)
-private val ANSWER_BG = Color(0xFFF2F1FD).copy(alpha = 0.62f)
-private val LightConversation = lightColorScheme(onBackground = INK, onSurface = INK, onSurfaceVariant = Color(0xFF555555))
+/** Couleurs des bulles : thème clair (texte noir) ou sombre (texte blanc). */
+private class ConvColors(val question: Color, val answer: Color, val text: Color, val soft: Color, val error: Color,
+                         val scheme: androidx.compose.material3.ColorScheme)
+
+private val LightConv = ConvColors(
+    question = Color(0xFFF6F6F6).copy(alpha = 0.62f), answer = Color(0xFFF2F1FD).copy(alpha = 0.62f),
+    text = INK, soft = Color(0xFF555555), error = Color(0xFFB00020),
+    scheme = lightColorScheme(onBackground = INK, onSurface = INK, onSurfaceVariant = Color(0xFF555555)),
+)
+private val DarkConv = ConvColors(
+    question = Color(0xFF000000).copy(alpha = 0.62f), answer = Color(0xFF15141D).copy(alpha = 0.62f),
+    text = Color.White, soft = Color(0xFFBBBBBB), error = Color(0xFFFF8A80),
+    scheme = darkColorScheme(onBackground = Color.White, onSurface = Color.White, onSurfaceVariant = Color(0xFFBBBBBB)),
+)
+private val LocalConv = staticCompositionLocalOf { LightConv }
 
 /** Question puis réponse, en bulles claires presque transparentes, texte noir. Un appui les masque. */
 @Composable
 private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, width: Dp, maxHeight: Dp, onDismiss: () -> Unit) {
+    val dark = when (vm.prefs.bubbleTheme) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
+    val c = if (dark) DarkConv else LightConv
     val question = vm.messages.lastOrNull { it.user }
     val answer = vm.messages.lastOrNull()?.takeIf { !it.user }
-    MaterialTheme(colorScheme = LightConversation) {
+    CompositionLocalProvider(LocalConv provides c) { MaterialTheme(colorScheme = c.scheme) {
         Column(
             Modifier.widthIn(max = width).heightIn(max = maxHeight).padding(vertical = 12.dp)
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
@@ -448,46 +467,47 @@ private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, w
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (exchange) {
-                Bubble(QUESTION_BG, Modifier.padding(start = if (right) 40.dp else 0.dp, end = if (right) 0.dp else 40.dp)) {
-                    Text(if (vm.transcribing) "…" else question?.text.orEmpty(), color = INK, fontSize = 15.sp,
+                Bubble(c.question, Modifier.padding(start = if (right) 40.dp else 0.dp, end = if (right) 0.dp else 40.dp)) {
+                    Text(if (vm.transcribing) "…" else question?.text.orEmpty(), color = c.text, fontSize = 15.sp,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
-                Bubble(ANSWER_BG, Modifier.padding(start = if (right) 0.dp else 40.dp, end = if (right) 60.dp else 0.dp)) {
+                Bubble(c.answer, Modifier.padding(start = if (right) 0.dp else 40.dp, end = if (right) 60.dp else 0.dp), top = 0.dp) {
                     AnswerContent(vm, answer)
                 }
             }
-            vm.notice?.let { Bubble(ANSWER_BG, Modifier) { Text(it, color = Color(0xFFB00020), fontSize = 14.sp) } }
+            vm.notice?.let { Bubble(c.answer, Modifier) { Text(it, color = c.error, fontSize = 14.sp) } }
         }
-    }
+    } }
 }
 
 @Composable
-private fun Bubble(color: Color, modifier: Modifier, content: @Composable () -> Unit) {
-    Surface(modifier, shape = RoundedCornerShape(14.dp), color = color, contentColor = INK) {
-        Box(Modifier.padding(horizontal = 18.dp, vertical = 13.dp)) { content() }
+private fun Bubble(color: Color, modifier: Modifier, top: Dp = BUBBLE_PAD, content: @Composable () -> Unit) {
+    Surface(modifier, shape = RoundedCornerShape(14.dp), color = color, contentColor = LocalConv.current.text) {
+        Box(Modifier.padding(start = 18.dp, end = 18.dp, top = top, bottom = BUBBLE_PAD)) { content() }
     }
 }
 
 /** Roue et étape en cours (« Lecture de la conversation… », « Luminosité… »), puis la réponse. */
 @Composable
 private fun AnswerContent(vm: ChatViewModel, answer: Msg?) {
+    val c = LocalConv.current
     val waiting = vm.transcribing || answer == null || (answer.pending && answer.text.isEmpty())
     if (waiting) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CircularProgressIndicator(Modifier.size(16.dp), color = Color(0xFF666666), strokeWidth = 2.dp)
+        Row(Modifier.padding(top = BUBBLE_PAD), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CircularProgressIndicator(Modifier.size(16.dp), color = c.soft, strokeWidth = 2.dp)
             Text(
                 when {
                     vm.transcribing -> "Transcription"
                     else -> answer?.steps?.lastOrNull() ?: answer?.phases?.lastOrNull()?.substringBefore(" ·") ?: "Envoi"
                 } + "…",
-                color = Color(0xFF555555), fontSize = 14.sp,
+                color = c.soft, fontSize = 14.sp,
             )
         }
     } else if (answer != null) {
         Column {
-            FadingTop { RichText(vm, answer.text) }
+            FadingTop(BUBBLE_PAD) { RichText(vm, answer.text) }
             answer.actions.forEach { PhoneCard(it) }
-            answer.error?.let { Text("⚠ $it", color = Color(0xFFB00020), fontSize = 13.sp) }
+            answer.error?.let { Text("⚠ $it", color = c.error, fontSize = 13.sp) }
         }
     }
 }
@@ -497,11 +517,12 @@ private fun AnswerContent(vm: ChatViewModel, answer: Msg?) {
  * les lignes du haut s'effacent dans un flou (flou à partir d'Android 12, simple fondu avant).
  */
 @Composable
-private fun FadingTop(content: @Composable () -> Unit) {
+private fun FadingTop(topPad: Dp, content: @Composable () -> Unit) {
     val density = LocalDensity.current
-    val maxH = with(density) { 112.sp.toDp() }
+    // La marge du haut de la bulle fait partie de la zone : le texte qui déborde monte jusqu'au bord de la bulle.
+    val maxH = with(density) { 112.sp.toDp() } + topPad
     val limit = with(density) { maxH.toPx() }
-    val strip = with(density) { 34.sp.toPx() }
+    val strip = with(density) { 34.sp.toPx() + topPad.toPx() }
     var overflow by remember { mutableStateOf(false) }
     Box(Modifier.heightIn(max = maxH).clipToBounds()) {
         // Texte net, effacé en haut.
@@ -517,7 +538,7 @@ private fun FadingTop(content: @Composable () -> Unit) {
                             blendMode = BlendMode.DstIn)
                     }
                 },
-        ) { content() }
+        ) { Box(Modifier.padding(top = topPad)) { content() } }
         // Copie floue de la bande du haut, qui prend le relais du texte net.
         if (overflow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Box(Modifier.matchParentSize().clipToBounds()) {
             Box(
@@ -530,7 +551,7 @@ private fun FadingTop(content: @Composable () -> Unit) {
                         drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Black, Color.Transparent), startY = top, endY = top + strip),
                             blendMode = BlendMode.DstIn)
                     },
-            ) { content() }
+            ) { Box(Modifier.padding(top = topPad)) { content() } }
         }
     }
 }

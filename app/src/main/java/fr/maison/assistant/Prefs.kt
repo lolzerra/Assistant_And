@@ -40,6 +40,11 @@ class Prefs(context: Context) {
         get() = p.getInt("compact_panel", 1)
         set(v) = p.edit().putInt("compact_panel", v).apply()
 
+    /** Thème des bulles du panneau épuré : 0 comme le téléphone, 1 clair, 2 sombre. */
+    var bubbleTheme: Int
+        get() = p.getInt("bubble_theme", 0)
+        set(v) = p.edit().putInt("bubble_theme", v).apply()
+
     /** Place de la bulle micro, en fraction de l'écran (x, y), retenue à part en portrait et en paysage. */
     fun bubblePos(landscape: Boolean): Pair<Float, Float> {
         val k = if (landscape) "bubble_land" else "bubble_port"

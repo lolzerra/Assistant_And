@@ -193,6 +193,7 @@ private fun NavigationTab(vm: ChatViewModel) {
     var navWake by remember { mutableStateOf(p.navWakeWord) }
     var autoMic by remember { mutableStateOf(p.navAutoMic) }
     var compact by remember { mutableStateOf(p.compactPanel) }
+    var bubbleTheme by remember { mutableStateOf(p.bubbleTheme) }
     var app by remember { mutableStateOf(p.navApp) }
     var status by remember { mutableStateOf<String?>(null) }
 
@@ -222,6 +223,12 @@ private fun NavigationTab(vm: ChatViewModel) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(0 to "Jamais", 1 to "En navigation", 2 to "Toujours").forEach { (id, label) ->
             FilterChip(selected = compact == id, onClick = { compact = id; p.compactPanel = id }, label = { Text(label) })
+        }
+    }
+    Text("Thème des bulles", fontSize = 14.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(0 to "Comme le téléphone", 1 to "Clair", 2 to "Sombre").forEach { (id, label) ->
+            FilterChip(selected = bubbleTheme == id, onClick = { bubbleTheme = id; p.bubbleTheme = id }, label = { Text(label) })
         }
     }
 }
