@@ -1,72 +1,97 @@
 package fr.maison.assistant.ui
 
+import android.graphics.Paint
 import android.view.Gravity
 import android.view.MotionEvent
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.OpenInFull
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import fr.maison.assistant.ChatViewModel
+import fr.maison.assistant.Msg
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
 
-private val BUBBLE = 60.dp
+/** Zone de la bulle, collée au bord de l'écran : micro + particules derrière. */
+private val FIELD_W = 120.dp
+private val FIELD_H = 220.dp
+/** Distance du centre du micro au bord de l'écran. */
+private val MIC_INSET = 46.dp
+private val MIC = 64.dp
 private val MARGIN = 8.dp
 
+private val RED = Color(0xFFF0101E)
+private val INK = Color(0xFF111111)
+
 /**
- * Panneau épuré : une simple bulle micro par-dessus l'appli en cours (carte, GPS…), sans rien qui cache la vue.
- * La fenêtre de l'activité est réduite à la bulle (et à la carte de réponse quand elle s'affiche) : le reste de
- * l'écran reste utilisable.
+ * Panneau épuré : un micro qui sort du bord de l'écran le plus proche, avec des particules derrière lui,
+ * par-dessus l'appli en cours (carte, GPS…). La fenêtre de l'activité est réduite à cette zone (et à la
+ * conversation quand elle s'affiche) : le reste de l'écran reste utilisable.
  *
  * - appui court : écoute / arrête l'écoute et envoie (coupe aussi la voix en cours) ;
- * - appui long puis glisser : déplace la bulle (place retenue en portrait et en paysage) ;
+ * - appui long puis glisser : déplace le micro, qui se recolle au bord le plus proche (retenu en portrait et en paysage) ;
  * - glisser vers le bas (vers la droite en paysage) : panneau complet ;
  * - glisser vers le haut (vers la gauche en paysage) : ferme.
+ * - un appui sur la conversation la masque.
  *
  * @param place positionne la fenêtre : gravité, décalage x, décalage y (pixels écran).
  */
@@ -83,65 +108,80 @@ fun CompactAssist(
     val density = LocalDensity.current
     val prefs = remember { vm.prefs }
     val landscape = screen.width > screen.height
-    val b = with(density) { BUBBLE.toPx() }
+    val fw = with(density) { FIELD_W.toPx() }
+    val fh = with(density) { FIELD_H.toPx() }
     val m = with(density) { MARGIN.toPx() }
 
-    fun clamp(o: Offset) = Offset(o.x.coerceIn(m, screen.width - b - m), o.y.coerceIn(m * 4, screen.height - b - m * 4))
-    var pos by remember(landscape, screen) {
-        val (fx, fy) = prefs.bubblePos(landscape)
-        mutableStateOf(clamp(Offset(fx * screen.width, fy * screen.height)))
+    fun clampTop(y: Float) = y.coerceIn(m * 4, screen.height - fh - m * 4)
+    // Bord choisi (droite / gauche) et hauteur du haut de la zone.
+    var right by remember(landscape, screen) { mutableStateOf(prefs.bubblePos(landscape).first > 0.5f) }
+    var top by remember(landscape, screen) { mutableStateOf(clampTop(prefs.bubblePos(landscape).second * screen.height)) }
+    // Pendant un déplacement : coin haut-gauche libre de la zone (sinon null, collée au bord).
+    var drag by remember { mutableStateOf<Offset?>(null) }
+
+    // Conversation : de la fin de la dictée jusqu'à ce qu'on la masque ou qu'on reparle.
+    var convOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.recording) { if (vm.recording) convOpen = false }
+    LaunchedEffect(vm.transcribing, vm.busy) { if (vm.transcribing || vm.busy) convOpen = true }
+    // « Je n'ai rien entendu »… : affiché quelques secondes.
+    var noticeShown by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.notice) {
+        if (vm.notice != null && !vm.recording) { noticeShown = true; delay(4000); noticeShown = false }
     }
+    val showConv = drag == null && (convOpen || (noticeShown && vm.notice != null))
 
-    // Carte de l'échange : de la fin de la dictée jusqu'à ce qu'on la ferme ou qu'on reparle.
-    var cardOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(vm.recording) { if (vm.recording) cardOpen = false }
-    LaunchedEffect(vm.transcribing, vm.busy) { if (vm.transcribing || vm.busy) cardOpen = true }
-    val showCard = cardOpen
-
-    val right = pos.x + b / 2 > screen.width / 2
-    val below = pos.y + b / 2 < screen.height / 2
-    LaunchedEffect(pos, showCard, screen) {
-        if (!showCard) place(Gravity.TOP or Gravity.START, pos.x.toInt(), pos.y.toInt())
-        else place(
-            (if (below) Gravity.TOP else Gravity.BOTTOM) or (if (right) Gravity.END else Gravity.START),
-            (if (right) screen.width - pos.x - b else pos.x).toInt(),
-            (if (below) pos.y else screen.height - pos.y - b).toInt(),
-        )
+    val below = top + fh / 2 < screen.height / 2
+    val side = if (right) Gravity.END else Gravity.START
+    LaunchedEffect(drag, top, right, showConv, screen) {
+        val d = drag
+        when {
+            d != null -> place(Gravity.TOP or Gravity.START, d.x.toInt(), d.y.toInt())
+            !showConv -> place(Gravity.TOP or side, 0, top.toInt())
+            else -> place((if (below) Gravity.TOP else Gravity.BOTTOM) or side, 0,
+                (if (below) top else screen.height - top - fh).toInt())
+        }
     }
-    val cardWidth = with(density) { ((if (right) pos.x + b else screen.width - pos.x) - m).toDp() }.coerceAtMost(420.dp)
-    val cardHeight = with(density) { ((if (below) screen.height - pos.y - b else pos.y) - m * 6).toDp() }
-        .coerceAtMost(with(density) { (screen.height * 0.55f).toDp() })
+    val convWidth = with(density) { (screen.width - fw - m).toDp() }.coerceAtMost(if (landscape) 420.dp else 380.dp)
+    val convHeight = with(density) { (screen.height * 0.6f).toDp() }
 
-    // Gestes sur la bulle, en coordonnées écran (la fenêtre bouge avec le doigt).
+    // Gestes, en coordonnées écran (la fenêtre bouge avec le doigt).
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val slop = LocalViewConfiguration.current.touchSlop
     val longPress = LocalViewConfiguration.current.longPressTimeoutMillis
     val swipe = with(density) { 56.dp.toPx() }
     var downRaw by remember { mutableStateOf(Offset.Zero) }
-    var startPos by remember { mutableStateOf(Offset.Zero) }
+    var startCorner by remember { mutableStateOf(Offset.Zero) }
     var mode by remember { mutableStateOf(Gesture.NONE) }
     var holdJob by remember { mutableStateOf<Job?>(null) }
     val gestures = Modifier.pointerInteropFilter { e ->
         val raw = Offset(e.rawX, e.rawY)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downRaw = raw; startPos = pos; mode = Gesture.NONE
+                downRaw = raw; mode = Gesture.NONE
+                startCorner = Offset(if (right) screen.width - fw else 0f, top)
                 holdJob = scope.launch {
                     delay(longPress)
-                    if (mode == Gesture.NONE) { mode = Gesture.MOVE; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                    if (mode == Gesture.NONE) { mode = Gesture.MOVE; drag = startCorner; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
                 }
             }
             MotionEvent.ACTION_MOVE -> {
                 val d = raw - downRaw
-                if (mode == Gesture.MOVE) pos = clamp(startPos + d)
-                else if (mode == Gesture.NONE && d.getDistance() > slop) { mode = Gesture.SWIPE; holdJob?.cancel() }
+                if (mode == Gesture.MOVE) {
+                    val c = startCorner + d
+                    drag = Offset(c.x.coerceIn(0f, screen.width - fw), clampTop(c.y))
+                    right = c.x + fw / 2 > screen.width / 2
+                } else if (mode == Gesture.NONE && d.getDistance() > slop) { mode = Gesture.SWIPE; holdJob?.cancel() }
             }
             MotionEvent.ACTION_UP -> {
                 holdJob?.cancel()
                 val d = raw - downRaw
                 when (mode) {
-                    Gesture.MOVE -> prefs.setBubblePos(landscape, pos.x / screen.width, pos.y / screen.height)
+                    Gesture.MOVE -> {
+                        drag?.let { top = it.y }
+                        drag = null
+                        prefs.setBubblePos(landscape, if (right) 1f else 0f, top / screen.height)
+                    }
                     Gesture.SWIPE -> {
                         val main = if (landscape) d.x else d.y
                         val other = if (landscape) d.y else d.x
@@ -151,84 +191,269 @@ fun CompactAssist(
                 }
                 mode = Gesture.NONE
             }
-            MotionEvent.ACTION_CANCEL -> { holdJob?.cancel(); mode = Gesture.NONE }
+            MotionEvent.ACTION_CANCEL -> {
+                holdJob?.cancel()
+                drag = null
+                mode = Gesture.NONE
+            }
         }
         true
     }
 
-    Column(horizontalAlignment = if (right) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (showCard && !below) ExchangeCard(vm, cardWidth, cardHeight, onExpand) { cardOpen = false }
-        MicBubble(vm, gestures, moving = mode == Gesture.MOVE)
-        if (showCard && below) ExchangeCard(vm, cardWidth, cardHeight, onExpand) { cardOpen = false }
+    val field: @Composable () -> Unit = { MicField(vm, right, gestures, moving = mode == Gesture.MOVE) }
+    val conv: @Composable () -> Unit = {
+        if (showConv) Conversation(vm, convOpen, right, convWidth, convHeight) { convOpen = false; noticeShown = false }
+    }
+    Row(verticalAlignment = if (below) Alignment.Top else Alignment.Bottom) {
+        if (right) { conv(); field() } else { field(); conv() }
     }
 }
 
 private enum class Gesture { NONE, MOVE, SWIPE }
 
+// ---------- Micro et particules ----------
+
+/** Zone collée au bord : particules rouges qui tourbillonnent derrière le micro, plus vives quand il écoute. */
 @Composable
-private fun MicBubble(vm: ChatViewModel, gestures: Modifier, moving: Boolean) {
-    val colors = MaterialTheme.colorScheme
+private fun MicField(vm: ChatViewModel, right: Boolean, gestures: Modifier, moving: Boolean) {
+    val density = LocalDensity.current
     val level by vm.micLevel.collectAsState()
-    val bg = when {
-        vm.recording -> colors.error
-        else -> colors.primary
-    }
-    Box(
-        Modifier.size(BUBBLE).scale(if (moving) 1.12f else if (vm.recording) 1f + 0.15f * level else 1f)
-            .background(bg.copy(alpha = 0.92f), CircleShape).then(gestures),
-        contentAlignment = Alignment.Center,
-    ) {
+    val energy by rememberUpdatedState(
         when {
-            vm.transcribing || (vm.busy && !vm.recording) -> CircularProgressIndicator(Modifier.size(28.dp), color = colors.onPrimary, strokeWidth = 3.dp)
-            vm.recording -> Icon(Icons.Default.Stop, "Arrêter l'écoute et envoyer", tint = colors.onError, modifier = Modifier.size(28.dp))
-            else -> Icon(Icons.Default.Mic, "Parler", tint = colors.onPrimary, modifier = Modifier.size(28.dp))
+            vm.recording -> 0.55f + 0.9f * level
+            vm.transcribing || vm.busy -> 0.4f
+            else -> 0.16f
+        }
+    )
+    val particles = remember { Particles(260, density.density) }
+    var frame by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) { while (true) withFrameNanos { frame = it } }
+
+    // Sortie du bord à l'apparition.
+    val slide = remember { Animatable(1f) }
+    LaunchedEffect(Unit) { slide.animateTo(0f, tween(420, easing = FastOutSlowInEasing)) }
+    val fwPx = with(density) { FIELD_W.toPx() }
+
+    Box(
+        Modifier.size(FIELD_W, FIELD_H)
+            .graphicsLayer { translationX = slide.value * fwPx * (if (right) 1f else -1f) }
+            .then(gestures),
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val inset = MIC_INSET.toPx()
+            val cx = if (right) size.width - inset else inset
+            particles.step(frame, size.width, size.height, cx, size.height / 2, right, energy)
+            drawIntoCanvas { particles.draw(it.nativeCanvas, RED, energy) }
+        }
+        val pulse = if (vm.recording) 1f + 0.12f * level else if (moving) 1.12f else 1f
+        MicIcon(
+            vm.recording, thinking = vm.busy || vm.transcribing,
+            modifier = Modifier.align(if (right) Alignment.CenterEnd else Alignment.CenterStart)
+                .padding(start = if (right) 0.dp else MIC_INSET - MIC / 2, end = if (right) MIC_INSET - MIC / 2 else 0.dp)
+                .size(MIC)
+                .graphicsLayer { scaleX = pulse; scaleY = pulse },
+        )
+    }
+}
+
+/** Micro dessiné : capsule (rouge quand il écoute), arceau et pied noirs, liseré blanc pour rester lisible sur une carte sombre. */
+@Composable
+private fun MicIcon(recording: Boolean, thinking: Boolean, modifier: Modifier) {
+    var frame by remember { mutableLongStateOf(0L) }
+    if (thinking) LaunchedEffect(Unit) { while (true) withFrameNanos { frame = it } }
+    Canvas(modifier) {
+        val s = size.minDimension
+        val capsule = when {
+            recording -> RED
+            thinking -> lerpGray(0.15f + 0.35f * ((sin(frame / 1.8e8) + 1) / 2).toFloat())
+            else -> INK
+        }
+        val w = s * 0.30f
+        val h = s * 0.50f
+        val capTopLeft = Offset((s - w) / 2, s * 0.04f)
+        val stroke = s * 0.085f
+        val halo = stroke + s * 0.07f
+        val arcTopLeft = Offset(s * 0.20f, s * 0.20f)
+        val arcSize = Size(s * 0.60f, s * 0.50f)
+        val stemTop = Offset(s / 2, s * 0.70f)
+        val stemBottom = Offset(s / 2, s * 0.94f)
+        // Liseré blanc
+        drawRoundRect(Color.White, capTopLeft - Offset(s * 0.035f, s * 0.035f), Size(w + s * 0.07f, h + s * 0.07f), CornerRadius(w))
+        drawArc(Color.White, 0f, 180f, false, arcTopLeft, arcSize, style = Stroke(halo, cap = StrokeCap.Round))
+        drawLine(Color.White, stemTop, stemBottom, halo, StrokeCap.Round)
+        // Micro
+        drawArc(INK, 0f, 180f, false, arcTopLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+        drawLine(INK, stemTop, stemBottom, stroke, StrokeCap.Round)
+        drawRoundRect(capsule, capTopLeft, Size(w, h), CornerRadius(w / 2))
+    }
+}
+
+private fun lerpGray(v: Float) = Color(v, v, v)
+
+/**
+ * Particules emportées par un champ de courants qui ondule dans le temps : chacune laisse une courte traînée,
+ * ce qui dessine des filaments façon marbrure. Dessinées en lots par niveau d'opacité (peu d'appels de dessin).
+ */
+private class Particles(private val count: Int, private val density: Float) {
+    private val trail = 9
+    private val xs = Array(count) { FloatArray(trail) }
+    private val ys = Array(count) { FloatArray(trail) }
+    private val age = IntArray(count)
+    private val life = IntArray(count)
+    private val head = IntArray(count)
+    private val filled = IntArray(count)
+    private var w = 0f
+    private var h = 0f
+    private var cx = 0f
+    private var cy = 0f
+    private var radius = 1f
+    private var t = 0f
+    private var lastFrame = 0L
+    private var smoothEnergy = 0.2f
+    private val buckets = 4
+    private val lines = Array(buckets) { FloatArray(count * (trail - 1) * 4) }
+    private val used = IntArray(buckets)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+
+    private fun spawn(i: Int, edgeRight: Boolean) {
+        // Autour du micro, plus dense près de lui, un peu décalé vers le bord de l'écran.
+        val a = Random.nextFloat() * 2 * PI.toFloat()
+        val r = radius * sqrt(Random.nextFloat())
+        val x = cx + cos(a) * r * 0.75f + (if (edgeRight) 1 else -1) * radius * 0.15f
+        val y = cy + sin(a) * r * 1.25f
+        for (k in 0 until trail) { xs[i][k] = x; ys[i][k] = y }
+        head[i] = 0
+        filled[i] = 1
+        age[i] = 0
+        life[i] = 50 + Random.nextInt(110)
+    }
+
+    fun step(frame: Long, width: Float, height: Float, centerX: Float, centerY: Float, edgeRight: Boolean, energy: Float) {
+        if (frame == lastFrame) return
+        val first = w == 0f
+        w = width; h = height; cx = centerX; cy = centerY
+        radius = minOf(w, h) * 0.55f
+        if (first) for (i in 0 until count) { spawn(i, edgeRight); age[i] = Random.nextInt(life[i]) }
+        lastFrame = frame
+        smoothEnergy += (energy - smoothEnergy) * 0.12f
+        t += 0.010f + 0.03f * smoothEnergy
+        val speed = density * (0.35f + 2.4f * smoothEnergy)
+        val scale = 0.018f / density
+        for (i in 0 until count) {
+            val hi = head[i]
+            val x = xs[i][hi]
+            val y = ys[i][hi]
+            val u = x * scale
+            val v = y * scale
+            val n = sin(u * 1.7f + t * 0.6f) + sin(v * 2.3f - t * 0.4f) +
+                sin((u + v) * 1.1f + t * 0.9f) + 0.5f * sin(u * 3.7f - v * 2.9f + t * 1.4f)
+            val ang = n * PI.toFloat()
+            val nx = x + cos(ang) * speed
+            val ny = y + sin(ang) * speed
+            age[i]++
+            if (age[i] > life[i] || nx < -4 || ny < -4 || nx > w + 4 || ny > h + 4) { spawn(i, edgeRight); continue }
+            val nh = (hi + 1) % trail
+            xs[i][nh] = nx; ys[i][nh] = ny
+            head[i] = nh
+            if (filled[i] < trail) filled[i]++
+        }
+    }
+
+    fun draw(canvas: android.graphics.Canvas, color: Color, energy: Float) {
+        used.fill(0)
+        for (i in 0 until count) {
+            val n = filled[i]
+            if (n < 2) continue
+            val hi = head[i]
+            val fade = sin(PI.toFloat() * age[i] / life[i]).coerceAtLeast(0f)
+            val d = hypot(xs[i][hi] - cx, ys[i][hi] - cy) / radius
+            val v = fade * (1f - d * 0.8f).coerceIn(0f, 1f)
+            val b = (v * buckets).toInt().coerceIn(0, buckets - 1)
+            if (v < 0.05f) continue
+            val arr = lines[b]
+            var k = (hi - n + 1 + trail) % trail
+            for (s in 0 until n - 1) {
+                val k2 = (k + 1) % trail
+                val o = used[b]
+                arr[o] = xs[i][k]; arr[o + 1] = ys[i][k]; arr[o + 2] = xs[i][k2]; arr[o + 3] = ys[i][k2]
+                used[b] = o + 4
+                k = k2
+            }
+        }
+        val base = (0.25f + 0.75f * smoothEnergy.coerceAtMost(1f))
+        paint.strokeWidth = density * (0.8f + 0.5f * smoothEnergy.coerceAtMost(1f))
+        for (b in 0 until buckets) {
+            if (used[b] == 0) continue
+            paint.color = android.graphics.Color.argb(
+                (255 * base * (b + 1) / buckets).toInt().coerceIn(0, 255),
+                (color.red * 255).toInt(), (color.green * 255).toInt(), (color.blue * 255).toInt(),
+            )
+            canvas.drawLines(lines[b], 0, used[b], paint)
         }
     }
 }
 
-/** Fenêtre flottante : la question, puis une roue avec l'étape en cours, puis la réponse. */
+// ---------- Conversation ----------
+
+private val QUESTION_BG = Color(0xFFF6F6F6).copy(alpha = 0.86f)
+private val ANSWER_BG = Color(0xFFF2F1FD).copy(alpha = 0.86f)
+private val LightConversation = lightColorScheme(onBackground = INK, onSurface = INK, onSurfaceVariant = Color(0xFF555555))
+
+/** Question puis réponse, en bulles claires presque transparentes, texte noir. Un appui les masque. */
 @Composable
-private fun ExchangeCard(vm: ChatViewModel, width: androidx.compose.ui.unit.Dp, maxHeight: androidx.compose.ui.unit.Dp,
-                         onExpand: () -> Unit, onDismiss: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
+private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, width: Dp, maxHeight: Dp, onDismiss: () -> Unit) {
     val question = vm.messages.lastOrNull { it.user }
     val answer = vm.messages.lastOrNull()?.takeIf { !it.user }
     val scroll = rememberScrollState()
     LaunchedEffect(answer?.text?.length) { scroll.animateScrollTo(scroll.maxValue) }
-    Surface(
-        Modifier.width(width).heightIn(max = maxHeight),
-        shape = RoundedCornerShape(16.dp), color = colors.surface.copy(alpha = 0.96f), tonalElevation = 3.dp, shadowElevation = 6.dp,
-    ) {
-        Column(Modifier.padding(start = 14.dp, end = 4.dp, bottom = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (vm.transcribing) "…" else question?.text.orEmpty(),
-                    Modifier.weight(1f).padding(top = 10.dp), fontWeight = FontWeight.SemiBold, maxLines = 3,
-                )
-                IconButton(onClick = onExpand, Modifier.size(36.dp)) { Icon(Icons.Default.OpenInFull, "Panneau complet", Modifier.size(18.dp)) }
-                IconButton(onClick = onDismiss, Modifier.size(36.dp)) { Icon(Icons.Default.Close, "Masquer", Modifier.size(18.dp)) }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp).padding(end = 10.dp), color = colors.outline)
-            Column(Modifier.padding(end = 10.dp).verticalScroll(scroll)) {
-                val waiting = vm.transcribing || answer == null || (answer.pending && answer.text.isEmpty())
-                if (waiting) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(
-                            when {
-                                vm.transcribing -> "Transcription"
-                                else -> answer?.steps?.lastOrNull() ?: answer?.phases?.lastOrNull()?.substringBefore(" ·") ?: "Envoi"
-                            } + "…",
-                            color = colors.onSurfaceVariant, fontSize = 14.sp,
-                        )
-                    }
-                } else if (answer != null) {
-                    RichText(vm, answer.text)
-                    answer.actions.forEach { PhoneCard(it) }
-                    answer.error?.let { Text("⚠ $it", color = colors.error, fontSize = 13.sp) }
+    MaterialTheme(colorScheme = LightConversation) {
+        Column(
+            Modifier.widthIn(max = width).heightIn(max = maxHeight).padding(vertical = 12.dp)
+                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
+                .verticalScroll(scroll),
+            horizontalAlignment = if (right) Alignment.End else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (exchange) {
+                Bubble(QUESTION_BG, Modifier.padding(start = if (right) 40.dp else 0.dp, end = if (right) 0.dp else 40.dp)) {
+                    Text(if (vm.transcribing) "…" else question?.text.orEmpty(), color = INK, fontSize = 15.sp)
                 }
-                vm.notice?.let { Text(it, color = colors.error, fontSize = 13.sp) }
+                Bubble(ANSWER_BG, Modifier.padding(start = if (right) 0.dp else 40.dp, end = if (right) 60.dp else 0.dp)) {
+                    AnswerContent(vm, answer)
+                }
             }
+            vm.notice?.let { Bubble(ANSWER_BG, Modifier) { Text(it, color = Color(0xFFB00020), fontSize = 14.sp) } }
+        }
+    }
+}
+
+@Composable
+private fun Bubble(color: Color, modifier: Modifier, content: @Composable () -> Unit) {
+    Surface(modifier, shape = RoundedCornerShape(14.dp), color = color, contentColor = INK) {
+        Box(Modifier.padding(horizontal = 18.dp, vertical = 13.dp)) { content() }
+    }
+}
+
+/** Roue et étape en cours (« Lecture de la conversation… », « Luminosité… »), puis la réponse. */
+@Composable
+private fun AnswerContent(vm: ChatViewModel, answer: Msg?) {
+    val waiting = vm.transcribing || answer == null || (answer.pending && answer.text.isEmpty())
+    if (waiting) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CircularProgressIndicator(Modifier.size(16.dp), color = Color(0xFF666666), strokeWidth = 2.dp)
+            Text(
+                when {
+                    vm.transcribing -> "Transcription"
+                    else -> answer?.steps?.lastOrNull() ?: answer?.phases?.lastOrNull()?.substringBefore(" ·") ?: "Envoi"
+                } + "…",
+                color = Color(0xFF555555), fontSize = 14.sp,
+            )
+        }
+    } else if (answer != null) {
+        Column {
+            RichText(vm, answer.text)
+            answer.actions.forEach { PhoneCard(it) }
+            answer.error?.let { Text("⚠ $it", color = Color(0xFFB00020), fontSize = 13.sp) }
         }
     }
 }
