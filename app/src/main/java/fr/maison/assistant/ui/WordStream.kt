@@ -28,6 +28,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -38,9 +39,8 @@ import kotlin.random.Random
 internal val WORD_BLUE = Color(0xFF2F7BFF)
 /** Durée pendant laquelle un mot arrivé reste bleu avant de reprendre la couleur du texte. */
 private const val FADE_MS = 900L
-/** Centre de la boule, en haut à gauche de la bulle de réponse. */
-internal val ORB_X = 12.dp
-internal val ORB_Y = 24.dp
+/** Centre de la boule : sur le coin haut droit de la bulle de réponse, en débordant un peu dehors. */
+private val ORB_IN = 3.dp
 private val ORB_R = 8.dp
 
 /**
@@ -53,16 +53,22 @@ internal class WordStream {
     /** Morceaux arrivés : début, fin (dans le texte affiché), instant. */
     val arrivals = ArrayList<Triple<Int, Int, Long>>()
     var shown = -1
-    /** Particules à envoyer vers la fin du texte. */
-    var toEmit = 0
+    /** Mots arrivés à qui envoyer une particule : position de fin du mot dans le texte affiché. */
+    val toEmit = ArrayList<Int>()
     /** Horloge des couleurs (mise à jour ~15 fois/s, pas à chaque image : le texte est remis en page à chaque fois). */
     var now by mutableLongStateOf(0L)
 
-    fun arrived(length: Int) {
+    fun arrived(text: CharSequence) {
+        val length = text.length
         if (shown < 0) { shown = length; return }  // texte déjà là à l'ouverture : pas d'animation
         if (length > shown) {
             arrivals.add(Triple(shown, length, System.currentTimeMillis()))
-            toEmit += minOf(length - shown, 14) * 2
+            // Une particule par mot : à chaque fin de mot du morceau arrivé.
+            for (i in shown until length) {
+                val ch = text[i]
+                val next = if (i + 1 < length) text[i + 1] else ' '
+                if (ch.isLetterOrDigit() && !next.isLetterOrDigit()) toEmit.add(i + 1)
+            }
         }
         shown = length
     }
@@ -72,7 +78,7 @@ internal class WordStream {
 @Composable
 internal fun StreamingText(text: String, stream: WordStream, primary: Boolean, color: Color) {
     val rendered = remember(text) { Markdown.render(text) }
-    if (primary) LaunchedEffect(rendered.length) { stream.arrived(rendered.length) }
+    if (primary) LaunchedEffect(rendered.length) { stream.arrived(rendered.text) }
     // L'horloge des couleurs ne tourne que tant qu'un mot est encore bleu.
     if (primary) LaunchedEffect(rendered.length) {
         while (stream.arrivals.isNotEmpty()) {
@@ -102,13 +108,17 @@ internal fun StreamingText(text: String, stream: WordStream, primary: Boolean, c
 }
 
 /**
- * Par-dessus la bulle : une petite boule de particules bleues en haut à gauche, qui envoie des particules
- * le long d'une courbe jusqu'à la fin du texte, là où les mots apparaissent. Active tant que la réponse s'écrit.
+ * Sur le coin haut droit de la bulle : une petite boule de particules bleues qui envoie, pour chaque mot qui
+ * arrive, une particule avec sa traînée jusqu'à ce mot, chacune par une courbe différente.
+ * Reste encore un peu après la fin de la réponse, puis s'éteint.
  */
 @Composable
 internal fun OrbOverlay(stream: WordStream, writing: Boolean, modifier: Modifier) {
     val alive = remember { Animatable(0f) }
-    LaunchedEffect(writing) { alive.animateTo(if (writing) 1f else 0f, tween(if (writing) 300 else 900)) }
+    LaunchedEffect(writing) {
+        if (writing) alive.animateTo(1f, tween(300))
+        else { delay(3000); alive.animateTo(0f, tween(1500)) }
+    }
     if (alive.value == 0f && !writing) return
     val sim = remember { OrbSim() }
     var frame by remember { mutableLongStateOf(0L) }
@@ -116,24 +126,27 @@ internal fun OrbOverlay(stream: WordStream, writing: Boolean, modifier: Modifier
     var own by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Canvas(modifier.onGloballyPositioned { own = it }) {
         frame
-        val orb = Offset(ORB_X.toPx(), ORB_Y.toPx())
-        // Fin du texte, ramenée dans le repère de la bulle (le texte peut être décalé, coupé en haut…).
-        val caret = run {
-            val l = stream.layout ?: return@run null
-            val tc = stream.textCoords ?: return@run null
-            val me = own ?: return@run null
-            if (!tc.isAttached || !me.isAttached || l.layoutInput.text.isEmpty()) return@run null
-            val last = l.lineCount - 1
-            val inText = Offset(l.getLineRight(last), (l.getLineTop(last) + l.getLineBottom(last)) / 2)
-            runCatching { me.localPositionOf(tc, inText) }.getOrNull()
-        }?.let { Offset(it.x.coerceIn(0f, size.width), it.y.coerceIn(0f, size.height)) }
-        val emit = if (writing) stream.toEmit.also { stream.toEmit = 0 } else 0.also { stream.toEmit = 0 }
-        sim.step(orb, caret, emit, if (writing) 1 else 0, density)
-        drawIntoCanvas { sim.draw(it.nativeCanvas, alive.value, density) }
+        val orb = Offset(size.width - ORB_IN.toPx(), ORB_IN.toPx())
+        // Position d'un caractère du texte, ramenée dans le repère de la bulle (le texte peut être décalé, coupé en haut…).
+        val l = stream.layout
+        val tc = stream.textCoords
+        val me = own
+        val pos: (Int) -> Offset? = { index ->
+            if (l == null || tc == null || me == null || !tc.isAttached || !me.isAttached) null
+            else {
+                val i = index.coerceIn(0, l.layoutInput.text.length)
+                val r = l.getCursorRect(i)
+                runCatching { me.localPositionOf(tc, Offset(r.left, r.center.y)) }.getOrNull()
+                    ?.let { Offset(it.x.coerceIn(0f, size.width), it.y.coerceIn(0f, size.height)) }
+            }
+        }
+        if (stream.toEmit.isNotEmpty()) { sim.launch(stream.toEmit, density); stream.toEmit.clear() }
+        sim.step(orb, density)
+        drawIntoCanvas { sim.draw(it.nativeCanvas, alive.value, density, pos) }
     }
 }
 
-/** La boule (particules qui tournent autour d'un centre) et le flot de particules vers le texte. */
+/** La boule (particules qui tournent autour d'un centre) et les particules envoyées vers les mots. */
 private class OrbSim {
     // Boule
     private val n = 70
@@ -144,16 +157,16 @@ private class OrbSim {
     private var started = false
     private var t = 0f
     private val orbLines = FloatArray(n * (trail - 1) * 4)
+    private var from = Offset.Zero
 
-    // Flot
-    private val m = 180
+    // Une particule par mot
+    private val m = 64
     private val alive = BooleanArray(m)
     private val prog = FloatArray(m)
     private val speed = FloatArray(m)
-    private val wob = FloatArray(m)
-    private var from = Offset.Zero
-    private var to: Offset? = null
-    private var trickle = 0
+    private val target = IntArray(m)
+    private val bend1 = FloatArray(m)   // écart de la courbe au premier tiers (fraction de la distance)
+    private val bend2 = FloatArray(m)   // … au deuxième tiers : courbes en arc ou en S, jamais deux pareilles
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
 
     private fun respawn(i: Int, c: Offset, r: Float) {
@@ -163,23 +176,23 @@ private class OrbSim {
         head[i] = 0
     }
 
-    private fun launch(count: Int) {
-        var left = count
-        for (i in 0 until m) {
-            if (left == 0) return
-            if (!alive[i]) {
-                alive[i] = true; prog[i] = 0f
-                speed[i] = 0.022f + Random.nextFloat() * 0.02f
-                wob[i] = Random.nextFloat() * 2 - 1
-                left--
-            }
+    fun launch(words: List<Int>, density: Float) {
+        // Plusieurs mots d'un coup : les particules partent l'une après l'autre.
+        words.forEachIndexed { order, index ->
+            val i = (0 until m).firstOrNull { !alive[it] } ?: return
+            alive[i] = true
+            prog[i] = -0.12f * order
+            speed[i] = 0.016f + Random.nextFloat() * 0.008f
+            target[i] = index
+            bend1[i] = (Random.nextFloat() * 2 - 1) * 0.45f
+            bend2[i] = (Random.nextFloat() * 2 - 1) * 0.45f
         }
     }
 
-    fun step(orb: Offset, caret: Offset?, emit: Int, trickleOn: Int, density: Float) {
+    fun step(orb: Offset, density: Float) {
         val r = ORB_R.value * density
         if (!started) { for (i in 0 until n) respawn(i, orb, r); started = true }
-        from = orb; to = caret
+        from = orb
         t += 0.05f
         // Boule : courants qui ondulent + rappel vers le centre.
         for (i in 0 until n) {
@@ -187,37 +200,35 @@ private class OrbSim {
             val x = xs[i][hi]; val y = ys[i][hi]
             val u = (x - orb.x) / r * 1.3f; val v = (y - orb.y) / r * 1.3f
             val ang = (sin(u * 1.9f + t) + sin(v * 2.4f - t * 0.8f) + sin((u - v) * 1.3f + t * 1.6f)) * PI.toFloat()
-            var nx = x + cos(ang) * density * 0.9f + (orb.x - x) * 0.06f
-            var ny = y + sin(ang) * density * 0.9f + (orb.y - y) * 0.06f
+            val nx = x + cos(ang) * density * 0.9f + (orb.x - x) * 0.06f
+            val ny = y + sin(ang) * density * 0.9f + (orb.y - y) * 0.06f
             val dx = nx - orb.x; val dy = ny - orb.y
             if (dx * dx + dy * dy > r * r * 2.2f || Random.nextFloat() < 0.01f) { respawn(i, orb, r); continue }
             val nh = (hi + 1) % trail
             xs[i][nh] = nx; ys[i][nh] = ny; head[i] = nh
         }
-        // Flot vers la fin du texte.
-        if (caret != null) {
-            launch(emit)
-            if (trickleOn == 1 && ++trickle % 4 == 0) launch(1)
-        }
         for (i in 0 until m) if (alive[i]) {
             prog[i] += speed[i]
-            if (prog[i] >= 1f) alive[i] = false
+            if (prog[i] >= 1.45f) alive[i] = false  // la traînée finit d'arriver après la particule
         }
     }
 
-    private fun at(p: Float, w: Float, density: Float): Offset {
+    /** Point de la courbe (Bézier cubique) de la boule au mot, à l'avancement p. */
+    private fun at(i: Int, p: Float, to: Offset): Offset {
         val a = from
-        val c = to ?: return from
-        // Courbe : part vers la droite au niveau de la boule, puis descend vers les mots.
-        val ctrl = Offset(a.x + (c.x - a.x) * 0.6f, a.y + (c.y - a.y) * 0.12f)
+        val dx = to.x - a.x; val dy = to.y - a.y
+        // Perpendiculaire à la ligne droite : on écarte les deux points de contrôle de chaque côté.
+        val nx = -dy; val ny = dx
+        val c1 = Offset(a.x + dx / 3 + nx * bend1[i], a.y + dy / 3 + ny * bend1[i])
+        val c2 = Offset(a.x + dx * 2 / 3 + nx * bend2[i], a.y + dy * 2 / 3 + ny * bend2[i])
         val q = 1 - p
-        val x = q * q * a.x + 2 * q * p * ctrl.x + p * p * c.x
-        val y = q * q * a.y + 2 * q * p * ctrl.y + p * p * c.y
-        val off = w * 7f * density * sin(PI.toFloat() * p)
-        return Offset(x, y + off)
+        return Offset(
+            q * q * q * a.x + 3 * q * q * p * c1.x + 3 * q * p * p * c2.x + p * p * p * to.x,
+            q * q * q * a.y + 3 * q * q * p * c1.y + 3 * q * p * p * c2.y + p * p * p * to.y,
+        )
     }
 
-    fun draw(canvas: android.graphics.Canvas, opacity: Float, density: Float) {
+    fun draw(canvas: android.graphics.Canvas, opacity: Float, density: Float, pos: (Int) -> Offset?) {
         // Boule
         var o = 0
         for (i in 0 until n) {
@@ -232,15 +243,29 @@ private class OrbSim {
         paint.strokeWidth = density * 0.9f
         paint.color = WORD_BLUE.copy(alpha = 0.75f * opacity).toArgb()
         canvas.drawLines(orbLines, 0, o, paint)
-        // Flot
-        if (to == null) return
-        paint.strokeWidth = density * 1.3f
+        // Une particule et sa longue traînée fine par mot.
+        val segments = 14
+        val tail = 0.45f
         for (i in 0 until m) if (alive[i]) {
-            val p = prog[i]
-            val a = at((p - 0.06f).coerceAtLeast(0f), wob[i], density)
-            val b = at(p, wob[i], density)
-            paint.color = WORD_BLUE.copy(alpha = (0.9f * sin(PI.toFloat() * p).coerceAtLeast(0.15f) * opacity)).toArgb()
-            canvas.drawLine(a.x, a.y, b.x, b.y, paint)
+            val head = prog[i]
+            if (head <= 0f) continue
+            val to = pos(target[i]) ?: continue
+            for (s in 0 until segments) {
+                val p1 = (head - tail * (s + 1) / segments).coerceIn(0f, 1f)
+                val p2 = (head - tail * s / segments).coerceIn(0f, 1f)
+                if (p2 <= p1) continue
+                val a = at(i, p1, to); val b = at(i, p2, to)
+                val fade = 1f - s.toFloat() / segments
+                paint.strokeWidth = density * (0.6f + 0.8f * fade)
+                paint.color = WORD_BLUE.copy(alpha = (0.85f * fade * opacity).coerceIn(0f, 1f)).toArgb()
+                canvas.drawLine(a.x, a.y, b.x, b.y, paint)
+            }
+            if (head < 1f) {
+                val p = at(i, head, to)
+                paint.color = WORD_BLUE.copy(alpha = opacity).toArgb()
+                canvas.drawCircle(p.x, p.y, density * 1.6f, paint.apply { style = Paint.Style.FILL })
+                paint.style = Paint.Style.STROKE
+            }
         }
     }
 }

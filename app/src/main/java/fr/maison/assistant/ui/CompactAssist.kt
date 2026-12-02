@@ -525,7 +525,7 @@ private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, b
                 val writing = vm.transcribing || (answer?.pending == true && answer.actions.none { it.needsConfirm && it.status == null })
                 Bubble(c.answer, Modifier.padding(start = if (right) 0.dp else 40.dp, end = if (right) 60.dp else 0.dp)
                     .clickable(remember { MutableInteractionSource() }, indication = null) { if (long) onBig(true) else onDismiss() },
-                    top = 0.dp, start = 28.dp,
+                    top = 0.dp,
                     overlay = { OrbOverlay(stream, writing, Modifier.matchParentSize()) }) {
                     AnswerContent(vm, answer, full = false, stream = stream) { long = it }
                 }
@@ -538,11 +538,12 @@ private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, b
 @Composable
 private fun Bubble(color: Color, modifier: Modifier, top: Dp = BUBBLE_PAD, start: Dp = 18.dp,
                    overlay: @Composable BoxScope.() -> Unit = {}, content: @Composable () -> Unit) {
-    Surface(modifier, shape = RoundedCornerShape(14.dp), color = color, contentColor = LocalConv.current.text) {
-        Box {
+    // La surcouche (boule bleue) est hors de la bulle : elle peut déborder de son coin sans être coupée.
+    Box(modifier, propagateMinConstraints = true) {
+        Surface(shape = RoundedCornerShape(14.dp), color = color, contentColor = LocalConv.current.text) {
             Box(Modifier.padding(start = start, end = 18.dp, top = top, bottom = BUBBLE_PAD)) { content() }
-            overlay()
         }
+        overlay()
     }
 }
 
