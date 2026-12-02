@@ -95,7 +95,7 @@ private val FIELD_H = 240.dp
 private val MIC_INSET = 20.dp
 private val MIC = 38.dp
 /** Largeur ajoutée à la zone pendant le jaillissement des particules. */
-private val BURST_EXTRA = 0.dp
+private val BURST_EXTRA = 40.dp
 private const val BURST_RAYS = 60
 private val MARGIN = 8.dp
 private val BUBBLE_PAD = 13.dp
@@ -127,6 +127,8 @@ fun CompactAssist(
     onMic: () -> Unit,
     onExpand: () -> Unit,
     onClose: () -> Unit,
+    /** Augmente à chaque appel du raccourci (la fenêtre peut être réutilisée) : le micro ressort et jaillit. */
+    appear: Int = 0,
 ) {
     val density = LocalDensity.current
     val prefs = remember { vm.prefs }
@@ -231,7 +233,7 @@ fun CompactAssist(
     val field: @Composable () -> Unit = {
         // Grande vue : la fenêtre part du haut de l'écran, le micro garde sa place.
         Box(if (bigView) Modifier.padding(top = with(density) { (top - m * 4).toDp() }) else Modifier) {
-            MicField(vm, right, gestures, moving = mode == Gesture.MOVE)
+            MicField(vm, right, gestures, moving = mode == Gesture.MOVE, appear = appear)
         }
     }
     val conv: @Composable () -> Unit = {
@@ -253,7 +255,7 @@ private enum class Gesture { NONE, MOVE, SWIPE }
 
 /** Zone collée au bord : particules rouges qui tourbillonnent derrière le micro pendant l'écoute, puis s'endorment. */
 @Composable
-private fun MicField(vm: ChatViewModel, right: Boolean, gestures: Modifier, moving: Boolean) {
+private fun MicField(vm: ChatViewModel, right: Boolean, gestures: Modifier, moving: Boolean, appear: Int) {
     val density = LocalDensity.current
     val level by vm.micLevel.collectAsState()
     val energy by rememberUpdatedState(
@@ -274,14 +276,19 @@ private fun MicField(vm: ChatViewModel, right: Boolean, gestures: Modifier, movi
     var frame by remember { mutableLongStateOf(0L) }
     LaunchedEffect(running) { while (running) withFrameNanos { frame = it } }
 
-    // Sortie du bord à l'apparition, et les particules jaillissent avec le micro.
+    // À chaque appel : le micro sort du bord, puis les particules jaillissent de lui en éventail.
     val slide = remember { Animatable(1f) }
-    LaunchedEffect(Unit) { slide.animateTo(0f, tween(420, easing = FastOutSlowInEasing)) }
-    val burst = remember { Animatable(1f) }
+    val burst = remember { Animatable(0f) }
     var bursting by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
-        particles.burst()
-        burst.animateTo(0f, tween(1600, easing = FastOutSlowInEasing))
+    LaunchedEffect(appear) {
+        bursting = true
+        awake.snapTo(1f)
+        slide.snapTo(1f)
+        launch { slide.animateTo(0f, tween(380, easing = FastOutSlowInEasing)) }
+        delay(220)  // le micro est presque sorti : l'éventail se voit en entier
+        particles.burst(with(density) { MIC_INSET.toPx() })
+        burst.snapTo(1f)
+        burst.animateTo(0f, tween(1500, easing = FastOutSlowInEasing))
         bursting = false
     }
     val fwPx = with(density) { FIELD_W.toPx() }
@@ -381,10 +388,10 @@ private class Particles(private val count: Int, private val density: Float) {
         if (fromBurst) {
             // Éventail : part du micro, dans toutes les directions vers l'écran (du haut au bas), en s'incurvant.
             val a = (Random.nextFloat() * 2 - 1) * 1.65f
-            val v = density * 3.1f * (0.7f + 0.6f * Random.nextFloat())
+            val v = density * 3.6f * (0.7f + 0.6f * Random.nextFloat())
             vx[i] = cos(a) * v; vy[i] = sin(a) * v
             turn[i] = (Random.nextFloat() * 2 - 1) * 0.035f
-            val x0 = density * 2f * Random.nextFloat()
+            val x0 = origin + density * 2f * (Random.nextFloat() - 0.5f)
             val y0 = cy + (Random.nextFloat() * 2 - 1) * density * 3f
             for (k in 0 until trail) { xs[i][k] = x0; ys[i][k] = y0 }
             head[i] = 0; filled[i] = 1; age[i] = 0
@@ -402,10 +409,14 @@ private class Particles(private val count: Int, private val density: Float) {
     }
 
     /** Toutes les particules repartent du bord en même temps : elles jaillissent avec le micro. */
-    fun burst() { pendingBurst = true }
+    private var origin = 0f
+    private var lastBurst = 0f
+
+    fun burst(fromEdge: Float) { origin = fromEdge; pendingBurst = true }
 
     fun step(frame: Long, width: Float, height: Float, bandWidth: Float, centerY: Float, energy: Float, burst: Float) {
         if (frame == lastFrame) return
+        lastBurst = burst
         w = width; h = height; band = bandWidth; cy = centerY
         if (pendingBurst) {
             // Une soixantaine de rayons ; les autres particules ne naissent qu'ensuite, le long du bord.
@@ -478,7 +489,8 @@ private class Particles(private val count: Int, private val density: Float) {
                 k = k2
             }
         }
-        val base = (0.25f + 0.75f * smoothEnergy.coerceAtMost(1f)) * opacity
+        // Pendant le jaillissement, les rayons sont plus vifs.
+        val base = ((0.25f + 0.75f * smoothEnergy.coerceAtMost(1f)) * (1f + 1.5f * lastBurst)).coerceAtMost(1f) * opacity
         paint.strokeWidth = density * (0.8f + 0.5f * smoothEnergy.coerceAtMost(1f))
         for (b in 0 until buckets) {
             if (used[b] == 0) continue

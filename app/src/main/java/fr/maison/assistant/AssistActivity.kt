@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,7 @@ class AssistActivity : ComponentActivity() {
                     onMic = ::toggleMic,
                     onExpand = { expanded = true; applyWindow() },
                     onClose = { finish() },
+                    appear = appear,
                 )
                 else AssistScreen(
                     vm,
@@ -101,12 +103,16 @@ class AssistActivity : ComponentActivity() {
         super.onNewIntent(intent)
         Journal.log("fenêtre assistant rappelée (verrouillé : ${keyguard.isKeyguardLocked})")
         expanded = false
+        appear++
         applyWindow()
         freshConversation()
         unlockThenListen() // nouvel appui long alors que la fenêtre était encore ouverte
     }
 
     // ---------- Panneau épuré (bulle micro) ----------
+
+    /** Compteur d'appels du raccourci : rejoue la sortie du micro et le jaillissement des particules. */
+    private var appear by mutableIntStateOf(0)
 
     /** Le panneau complet a été demandé (glissé sur la bulle) : on y reste jusqu'au prochain appel. */
     private var expanded by mutableStateOf(false)

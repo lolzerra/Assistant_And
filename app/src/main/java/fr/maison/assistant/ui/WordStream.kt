@@ -37,6 +37,8 @@ import kotlin.random.Random
 
 /** Bleu de la boule et des mots qui viennent d'arriver. */
 internal val WORD_BLUE = Color(0xFF2F7BFF)
+/** Cœur clair de la particule lumineuse. */
+private val GLOW_CORE = Color(0xFFB8D4FF)
 /** Durée pendant laquelle un mot arrivé reste bleu avant de reprendre la couleur du texte. */
 private const val FADE_MS = 900L
 /** Trajet d'une particule, de la boule à son mot : le mot n'apparaît qu'à son arrivée. */
@@ -286,13 +288,19 @@ private class OrbSim {
                 val a = at(i, p1, to, density); val b = at(i, p2, to, density)
                 val fade = 1f - s.toFloat() / segments
                 paint.strokeWidth = density * (0.6f + 0.8f * fade)
-                paint.color = WORD_BLUE.copy(alpha = (0.85f * fade * opacity).coerceIn(0f, 1f)).toArgb()
+                paint.color = WORD_BLUE.copy(alpha = (0.5f * fade * opacity).coerceIn(0f, 1f)).toArgb()  // traînée à 50 %
                 canvas.drawLine(a.x, a.y, b.x, b.y, paint)
             }
             if (head < 1f) {
                 val p = at(i, head, to, density)
-                paint.color = WORD_BLUE.copy(alpha = opacity).toArgb()
-                canvas.drawCircle(p.x, p.y, density * 1.6f, paint.apply { style = Paint.Style.FILL })
+                // Particule légèrement lumineuse : halo bleu en deux couches et cœur clair.
+                paint.style = Paint.Style.FILL
+                paint.color = WORD_BLUE.copy(alpha = 0.16f * opacity).toArgb()
+                canvas.drawCircle(p.x, p.y, density * 6f, paint)
+                paint.color = WORD_BLUE.copy(alpha = 0.32f * opacity).toArgb()
+                canvas.drawCircle(p.x, p.y, density * 3.5f, paint)
+                paint.color = GLOW_CORE.copy(alpha = opacity).toArgb()
+                canvas.drawCircle(p.x, p.y, density * 1.7f, paint)
                 paint.style = Paint.Style.STROKE
             }
         }
