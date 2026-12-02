@@ -23,6 +23,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -92,6 +94,8 @@ private val FIELD_H = 240.dp
 /** Distance du centre du micro au bord de l'écran. */
 private val MIC_INSET = 20.dp
 private val MIC = 38.dp
+/** Largeur ajoutée à la zone pendant le jaillissement des particules. */
+private val BURST_EXTRA = 120.dp
 private val MARGIN = 8.dp
 private val BUBBLE_PAD = 13.dp
 
@@ -232,7 +236,7 @@ fun CompactAssist(
     val conv: @Composable () -> Unit = {
         if (showConv) Conversation(
             vm, convOpen, right, big,
-            width = if (big) with(density) { (screen.width - fw - m).toDp() }.coerceAtMost(560.dp) else convWidth,
+            width = if (big) with(density) { (screen.width - fw - m).toDp() }.coerceAtMost(if (landscape) 720.dp else 2000.dp) else convWidth,
             maxHeight = if (big) with(density) { (screen.height - m * 8).toDp() } else convHeight,
             onBig = { big = it },
         ) { convOpen = false; noticeShown = false }
@@ -269,22 +273,30 @@ private fun MicField(vm: ChatViewModel, right: Boolean, gestures: Modifier, movi
     var frame by remember { mutableLongStateOf(0L) }
     LaunchedEffect(running) { while (running) withFrameNanos { frame = it } }
 
-    // Sortie du bord à l'apparition.
+    // Sortie du bord à l'apparition, et les particules jaillissent avec le micro.
     val slide = remember { Animatable(1f) }
     LaunchedEffect(Unit) { slide.animateTo(0f, tween(420, easing = FastOutSlowInEasing)) }
+    val burst = remember { Animatable(1f) }
+    var bursting by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        particles.burst()
+        burst.animateTo(0f, tween(1600, easing = FastOutSlowInEasing))
+        bursting = false
+    }
     val fwPx = with(density) { FIELD_W.toPx() }
 
     Box(
-        Modifier.size(FIELD_W, FIELD_H)
+        // Pendant le jaillissement, la zone est plus large (un seul changement de taille, à la fin).
+        Modifier.size(if (bursting) FIELD_W + BURST_EXTRA else FIELD_W, FIELD_H)
             .graphicsLayer { translationX = slide.value * fwPx * (if (right) 1f else -1f) }
             .then(gestures),
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val inset = MIC_INSET.toPx()
-            val cx = if (right) size.width - inset else inset
             if (awake.value > 0f) {
-                particles.step(frame, size.width, size.height, cx, size.height / 2, right, energy * (0.3f + 0.7f * awake.value))
-                drawIntoCanvas { particles.draw(it.nativeCanvas, awake.value) }
+                val b = burst.value
+                particles.step(frame, size.width, size.height, FIELD_W.toPx(), size.height / 2,
+                    energy * (0.3f + 0.7f * awake.value) + 0.8f * b, b)
+                drawIntoCanvas { particles.draw(it.nativeCanvas, awake.value, right) }
             }
         }
         val pulse = if (vm.recording) 1f + 0.12f * level else if (moving) 1.12f else 1f
@@ -335,6 +347,7 @@ private fun lerpGray(v: Float) = Color(v, v, v)
 /**
  * Particules emportées par un champ de courants qui ondule dans le temps : chacune laisse une courte traînée,
  * ce qui dessine des filaments façon marbrure. Dessinées en lots par niveau d'opacité (peu d'appels de dessin).
+ * x est compté depuis le bord de l'écran (la zone peut changer de largeur sans déplacer les particules).
  */
 private class Particles(private val count: Int, private val density: Float) {
     private val trail = 9
@@ -344,40 +357,45 @@ private class Particles(private val count: Int, private val density: Float) {
     private val life = IntArray(count)
     private val head = IntArray(count)
     private val filled = IntArray(count)
+    private val kick = FloatArray(count) { 0.4f + Random.nextFloat() * 1.2f }
     private var w = 0f
     private var h = 0f
-    private var cx = 0f
+    private var band = 0f
     private var cy = 0f
     private var t = 0f
     private var lastFrame = 0L
     private var smoothEnergy = 0.2f
+    private var started = false
+    private var pendingBurst = false
     private val buckets = 4
     private val lines = Array(buckets) { FloatArray(count * (trail - 1) * 4) }
     private val used = IntArray(buckets)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
 
-    private fun spawn(i: Int, edgeRight: Boolean) {
+    private fun spawn(i: Int, fromBurst: Boolean = false) {
         // Le long du bord de l'écran : serré contre le bord, étiré en hauteur, plus dense au niveau du micro.
-        val fromEdge = w * Random.nextFloat() * Random.nextFloat()
-        val x = if (edgeRight) w - fromEdge else fromEdge
-        val y = cy + (Random.nextFloat() + Random.nextFloat() + Random.nextFloat() - 1.5f) * h * 0.55f
+        val x = if (fromBurst) band * 0.25f * Random.nextFloat() else band * Random.nextFloat() * Random.nextFloat()
+        val spread = if (fromBurst) 0.3f else 0.55f
+        val y = cy + (Random.nextFloat() + Random.nextFloat() + Random.nextFloat() - 1.5f) * h * spread
         for (k in 0 until trail) { xs[i][k] = x; ys[i][k] = y }
         head[i] = 0
         filled[i] = 1
         age[i] = 0
-        life[i] = 50 + Random.nextInt(110)
+        life[i] = (if (fromBurst) 70 else 50) + Random.nextInt(110)
     }
 
-    fun step(frame: Long, width: Float, height: Float, centerX: Float, centerY: Float, edgeRight: Boolean, energy: Float) {
+    /** Toutes les particules repartent du bord en même temps : elles jaillissent avec le micro. */
+    fun burst() { pendingBurst = true }
+
+    fun step(frame: Long, width: Float, height: Float, bandWidth: Float, centerY: Float, energy: Float, burst: Float) {
         if (frame == lastFrame) return
-        this.edgeRight = edgeRight
-        val first = w == 0f
-        w = width; h = height; cx = centerX; cy = centerY
-        if (first) for (i in 0 until count) { spawn(i, edgeRight); age[i] = Random.nextInt(life[i]) }
+        w = width; h = height; band = bandWidth; cy = centerY
+        if (pendingBurst) { for (i in 0 until count) spawn(i, fromBurst = true); pendingBurst = false; started = true }
+        if (!started) { for (i in 0 until count) { spawn(i); age[i] = Random.nextInt(life[i]) }; started = true }
         lastFrame = frame
         smoothEnergy += (energy - smoothEnergy) * 0.12f
         t += 0.010f + 0.03f * smoothEnergy
-        val speed = density * (0.35f + 2.4f * smoothEnergy)
+        val speed = density * (0.35f + 2.4f * smoothEnergy.coerceAtMost(1.6f))
         val scale = 0.018f / density
         for (i in 0 until count) {
             val hi = head[i]
@@ -388,12 +406,13 @@ private class Particles(private val count: Int, private val density: Float) {
             val n = sin(u * 1.7f + t * 0.6f) + sin(v * 2.3f - t * 0.4f) +
                 sin((u + v) * 1.1f + t * 0.9f) + 0.5f * sin(u * 3.7f - v * 2.9f + t * 1.4f)
             val ang = n * PI.toFloat()
-            // Courants surtout verticaux, et un léger rappel vers le bord : les filaments longent l'écran.
-            val toEdge = (if (edgeRight) w - x else -x) * 0.012f
-            val nx = x + cos(ang) * speed * 0.45f + toEdge
-            val ny = y + sin(ang) * speed
+            // Courants surtout verticaux, un léger rappel vers le bord ; au jaillissement, une poussée vers l'écran.
+            val toEdge = -x * 0.012f * (1f - burst)
+            val out = burst * burst * density * 7f * kick[i]
+            val nx = x + cos(ang) * speed * 0.45f + toEdge + out
+            val ny = y + sin(ang) * speed * (1f + burst)
             age[i]++
-            if (age[i] > life[i] || nx < -4 || ny < -4 || nx > w + 4 || ny > h + 4) { spawn(i, edgeRight); continue }
+            if (age[i] > life[i] || nx < -4 || ny < -4 || nx > w + 4 || ny > h + 4) { spawn(i); continue }
             val nh = (hi + 1) % trail
             xs[i][nh] = nx; ys[i][nh] = ny
             head[i] = nh
@@ -401,16 +420,14 @@ private class Particles(private val count: Int, private val density: Float) {
         }
     }
 
-    private var edgeRight = true
-
     /** 0 au bord de l'écran et au niveau du micro, 1 loin du bord ou en haut / en bas de la zone. */
     private fun distance(x: Float, y: Float): Float {
-        val dx = (if (edgeRight) w - x else x) / w
+        val dx = x / maxOf(band, 1f) * (band / maxOf(w, 1f)).coerceAtLeast(0.55f)
         val dy = abs(y - cy) / (h / 2)
         return sqrt(dx * dx * 1.2f + dy * dy)
     }
 
-    fun draw(canvas: android.graphics.Canvas, opacity: Float) {
+    fun draw(canvas: android.graphics.Canvas, opacity: Float, edgeRight: Boolean) {
         used.fill(0)
         for (i in 0 until count) {
             val n = filled[i]
@@ -425,7 +442,9 @@ private class Particles(private val count: Int, private val density: Float) {
             for (s in 0 until n - 1) {
                 val k2 = (k + 1) % trail
                 val o = used[b]
-                arr[o] = xs[i][k]; arr[o + 1] = ys[i][k]; arr[o + 2] = xs[i][k2]; arr[o + 3] = ys[i][k2]
+                val x1 = xs[i][k]; val x2 = xs[i][k2]
+                arr[o] = if (edgeRight) w - x1 else x1; arr[o + 1] = ys[i][k]
+                arr[o + 2] = if (edgeRight) w - x2 else x2; arr[o + 3] = ys[i][k2]
                 used[b] = o + 4
                 k = k2
             }
@@ -492,7 +511,7 @@ private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, b
                         Text(question?.text.orEmpty(), color = c.text, fontSize = 15.sp)
                     }
                 }
-                Bubble(c.answer, Modifier.weight(1f, fill = false)) {
+                Bubble(c.answer, Modifier.fillMaxWidth().weight(1f, fill = false)) {
                     Box(Modifier.verticalScroll(rememberScrollState())) { AnswerContent(vm, answer, full = true) }
                 }
             } else if (exchange) {
@@ -501,10 +520,14 @@ private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, b
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
                 // Appui sur une réponse coupée : grande vue. Sinon l'appui masque la conversation, comme ailleurs.
+                // Boule bleue en haut à gauche : elle envoie des particules qui forment les mots, tant que la réponse s'écrit.
+                val stream = remember(answer?.started) { WordStream() }
+                val writing = vm.transcribing || (answer?.pending == true && answer.actions.none { it.needsConfirm && it.status == null })
                 Bubble(c.answer, Modifier.padding(start = if (right) 0.dp else 40.dp, end = if (right) 60.dp else 0.dp)
                     .clickable(remember { MutableInteractionSource() }, indication = null) { if (long) onBig(true) else onDismiss() },
-                    top = 0.dp) {
-                    AnswerContent(vm, answer, full = false) { long = it }
+                    top = 0.dp, start = 28.dp,
+                    overlay = { OrbOverlay(stream, writing, Modifier.matchParentSize()) }) {
+                    AnswerContent(vm, answer, full = false, stream = stream) { long = it }
                 }
             }
             vm.notice?.let { Bubble(c.answer, Modifier) { Text(it, color = c.error, fontSize = 14.sp) } }
@@ -513,20 +536,24 @@ private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, b
 }
 
 @Composable
-private fun Bubble(color: Color, modifier: Modifier, top: Dp = BUBBLE_PAD, content: @Composable () -> Unit) {
+private fun Bubble(color: Color, modifier: Modifier, top: Dp = BUBBLE_PAD, start: Dp = 18.dp,
+                   overlay: @Composable BoxScope.() -> Unit = {}, content: @Composable () -> Unit) {
     Surface(modifier, shape = RoundedCornerShape(14.dp), color = color, contentColor = LocalConv.current.text) {
-        Box(Modifier.padding(start = 18.dp, end = 18.dp, top = top, bottom = BUBBLE_PAD)) { content() }
+        Box {
+            Box(Modifier.padding(start = start, end = 18.dp, top = top, bottom = BUBBLE_PAD)) { content() }
+            overlay()
+        }
     }
 }
 
 /** Roue et étape en cours (« Lecture de la conversation… », « Luminosité… »), puis la réponse. */
 @Composable
-private fun AnswerContent(vm: ChatViewModel, answer: Msg?, full: Boolean, onLong: (Boolean) -> Unit = {}) {
+private fun AnswerContent(vm: ChatViewModel, answer: Msg?, full: Boolean, stream: WordStream? = null, onLong: (Boolean) -> Unit = {}) {
     val c = LocalConv.current
     val waiting = vm.transcribing || answer == null || (answer.pending && answer.text.isEmpty())
     if (waiting) {
         Row(Modifier.padding(top = BUBBLE_PAD), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CircularProgressIndicator(Modifier.size(16.dp), color = c.soft, strokeWidth = 2.dp)
+            if (stream == null) CircularProgressIndicator(Modifier.size(16.dp), color = c.soft, strokeWidth = 2.dp)
             Text(
                 when {
                     vm.transcribing -> "Transcription"
@@ -543,7 +570,13 @@ private fun AnswerContent(vm: ChatViewModel, answer: Msg?, full: Boolean, onLong
             return
         }
         Column {
-            if (full) RichText(vm, answer.text) else FadingTop(BUBBLE_PAD, onLong) { RichText(vm, answer.text) }
+            // Texte sans image : les mots arrivent en bleu (avec la boule) ; avec des images, l'affichage habituel.
+            val plain = remember(answer.text) { WebImages.split(answer.text).none { it is WebImages.Part.Picture } }
+            when {
+                full -> RichText(vm, answer.text)
+                stream != null && plain -> FadingTop(BUBBLE_PAD, onLong) { primary -> StreamingText(answer.text.trim('\n'), stream, primary, c.text) }
+                else -> FadingTop(BUBBLE_PAD, onLong) { RichText(vm, answer.text) }
+            }
             // Résultats des actions : seulement ceux des confirmations et les erreurs (pas la liste des outils).
             answer.actions.filter { it.needsConfirm || it.status?.startsWith("⚠") == true }.forEach { a ->
                 a.status?.let { Text(it, fontSize = 13.sp, color = if (it.startsWith("⚠")) c.error else c.soft) }
@@ -558,7 +591,7 @@ private fun AnswerContent(vm: ChatViewModel, answer: Msg?, full: Boolean, onLong
  * les lignes du haut s'effacent dans un flou (flou à partir d'Android 12, simple fondu avant).
  */
 @Composable
-private fun FadingTop(topPad: Dp, onOverflow: (Boolean) -> Unit, content: @Composable () -> Unit) {
+private fun FadingTop(topPad: Dp, onOverflow: (Boolean) -> Unit, content: @Composable (primary: Boolean) -> Unit) {
     val density = LocalDensity.current
     // La marge du haut de la bulle fait partie de la zone : le texte qui déborde monte jusqu'au bord de la bulle.
     val maxH = with(density) { 112.sp.toDp() } + topPad
@@ -579,7 +612,7 @@ private fun FadingTop(topPad: Dp, onOverflow: (Boolean) -> Unit, content: @Compo
                             blendMode = BlendMode.DstIn)
                     }
                 },
-        ) { Box(Modifier.padding(top = topPad)) { content() } }
+        ) { Box(Modifier.padding(top = topPad)) { content(true) } }
         // Copie floue de la bande du haut, qui prend le relais du texte net.
         if (overflow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Box(Modifier.matchParentSize().clipToBounds()) {
             Box(
@@ -592,7 +625,7 @@ private fun FadingTop(topPad: Dp, onOverflow: (Boolean) -> Unit, content: @Compo
                         drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Black, Color.Transparent), startY = top, endY = top + strip),
                             blendMode = BlendMode.DstIn)
                     },
-            ) { Box(Modifier.padding(top = topPad)) { content() } }
+            ) { Box(Modifier.padding(top = topPad)) { content(false) } }
         }
     }
 }
