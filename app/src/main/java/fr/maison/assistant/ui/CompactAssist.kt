@@ -521,7 +521,7 @@ private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, b
                 }
                 // Appui sur une réponse coupée : grande vue. Sinon l'appui masque la conversation, comme ailleurs.
                 // Boule bleue en haut à gauche : elle envoie des particules qui forment les mots, tant que la réponse s'écrit.
-                val stream = remember(answer?.started) { WordStream() }
+                val stream = remember(answer?.started) { WordStream().apply { if (answer?.pending == true) shown = 0 } }
                 val writing = vm.transcribing || (answer?.pending == true && answer.actions.none { it.needsConfirm && it.status == null })
                 Bubble(c.answer, Modifier.padding(start = if (right) 0.dp else 40.dp, end = if (right) 60.dp else 0.dp)
                     .clickable(remember { MutableInteractionSource() }, indication = null) { if (long) onBig(true) else onDismiss() },
