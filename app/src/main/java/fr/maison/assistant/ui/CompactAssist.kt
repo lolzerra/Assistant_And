@@ -616,7 +616,7 @@ private fun AnswerContent(vm: ChatViewModel, answer: Msg?, full: Boolean, stream
             val plain = remember(answer.text) { WebImages.split(answer.text).none { it is WebImages.Part.Picture } }
             when {
                 full -> RichText(vm, answer.text)
-                stream != null && plain -> FadingTop(BUBBLE_PAD, onLong) { primary -> StreamingText(answer.text.trim('\n'), stream, primary, c.text) }
+                stream != null && plain -> FadingTop(BUBBLE_PAD, { onLong(it); stream.overflow = it }) { primary -> StreamingText(answer.text.trim('\n'), stream, primary, c.text) }
                 else -> FadingTop(BUBBLE_PAD, onLong) { RichText(vm, answer.text) }
             }
             // Résultats des actions : seulement ceux des confirmations et les erreurs (pas la liste des outils).

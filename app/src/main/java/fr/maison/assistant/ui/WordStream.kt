@@ -28,6 +28,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.material3.LocalTextStyle
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
@@ -42,7 +45,7 @@ private val GLOW_CORE = Color(0xFFB8D4FF)
 /** Durée pendant laquelle un mot arrivé reste bleu avant de reprendre la couleur du texte. */
 private const val FADE_MS = 900L
 /** Trajet d'une particule, de la boule à son mot : le mot n'apparaît qu'à son arrivée. */
-private const val FLIGHT_MS = 380L
+private const val FLIGHT_MS = 450L
 /** Écart entre deux particules d'un même morceau (réduit si le morceau a beaucoup de mots). */
 private const val STAGGER_MS = 70L
 /** Centre de la boule : sur le coin haut gauche de la bulle de réponse, en débordant un peu dehors. */
@@ -59,6 +62,10 @@ internal class Shot(val start: Int, val end: Int, val launch: Long, val arrive: 
  */
 internal class WordStream {
     var layout: TextLayoutResult? = null
+    /** Mise en page de tout le texte reçu (affiché ou pas encore) : on sait où chaque mot va tomber. */
+    var full: TextLayoutResult? = null
+    /** La zone de texte déborde (les lignes remontent, la dernière reste en bas). */
+    var overflow = false
     var textCoords: LayoutCoordinates? = null
     /** Morceaux du texte : début, fin, instant où ils apparaissent. */
     val reveals = ArrayList<Triple<Int, Int, Long>>()
@@ -127,11 +134,21 @@ internal fun StreamingText(text: String, stream: WordStream, primary: Boolean, c
             if (f in 0f..1f) addStyle(SpanStyle(color = lerp(WORD_BLUE, color, f)), start, end)
         }
     }.toAnnotatedString()
+    // Tout le texte reçu, mis en page à la même largeur : place finale de chaque mot, même pas encore affiché.
+    val measurer = rememberTextMeasurer()
+    val style = LocalTextStyle.current
     SelectionContainer {
         Text(
             styled, color = color,
             modifier = if (primary) Modifier.onGloballyPositioned { stream.textCoords = it } else Modifier,
-            onTextLayout = { if (primary) stream.layout = it },
+            onTextLayout = {
+                if (primary) {
+                    stream.layout = it
+                    val w = it.layoutInput.constraints.maxWidth
+                    if (stream.full?.layoutInput?.text?.length != rendered.length || stream.full?.layoutInput?.constraints?.maxWidth != w)
+                        stream.full = runCatching { measurer.measure(rendered, style.merge(color = color), constraints = Constraints(maxWidth = w)) }.getOrNull()
+                }
+            },
         )
     }
 }
@@ -161,14 +178,26 @@ internal fun OrbOverlay(stream: WordStream, writing: Boolean, modifier: Modifier
         val l = stream.layout
         val tc = stream.textCoords
         val me = own
-        // Cible : la fin du texte affiché (là où le mot va s'ajouter), dans le repère de la bulle.
-        val pos: (Shot) -> Offset? = { _ ->
-            if (l == null || tc == null || me == null || !tc.isAttached || !me.isAttached) null
-            else {
-                val r = l.getCursorRect(l.layoutInput.text.length)
-                runCatching { me.localPositionOf(tc, Offset(r.left + 6.dp.toPx(), r.center.y)) }.getOrNull()
-                    ?.let { Offset(it.x.coerceIn(0f, size.width), it.y.coerceIn(0f, size.height)) }
-            }
+        // Cible : la place où le mot va apparaître (chaque particule a la sienne), dans le repère de la bulle.
+        val full = stream.full
+        val pos: (Shot) -> Offset? = { shot ->
+            if (l == null || full == null || tc == null || me == null || !tc.isAttached || !me.isAttached) null
+            else runCatching {
+                val len = full.layoutInput.text.length
+                val a = shot.start.coerceIn(0, len); val b = shot.end.coerceIn(0, len)
+                val line = full.getLineForOffset((b - 1).coerceAtLeast(0))
+                val x = (full.getHorizontalPosition(a, true) + full.getHorizontalPosition(b, true)) / 2
+                // Ligne du mot : une ligne déjà affichée, ou une nouvelle sous la dernière ; si la zone déborde,
+                // le texte remontera et le mot tombera sur la ligne du bas.
+                val last = l.lineCount - 1
+                val lineH = full.getLineBottom(line) - full.getLineTop(line)
+                val y = when {
+                    line <= last -> (l.getLineTop(line) + l.getLineBottom(line)) / 2
+                    stream.overflow -> (l.getLineTop(last) + l.getLineBottom(last)) / 2
+                    else -> (l.getLineTop(last) + l.getLineBottom(last)) / 2 + (line - last) * lineH
+                }
+                me.localPositionOf(tc, Offset(x, y))
+            }.getOrNull()
         }
         if (stream.toEmit.isNotEmpty()) { sim.launch(stream.toEmit); stream.toEmit.clear() }
         sim.step(orb, density)
