@@ -52,8 +52,8 @@ internal class Shot(val start: Int, val end: Int, val launch: Long, val arrive: 
 
 /**
  * Lien entre le texte d'une réponse en cours et la boule bleue. Chaque mot qui arrive du serveur reçoit une
- * particule ; le mot est déjà mis en page (invisible) pour que la particule sache où aller, et n'apparaît
- * qu'à l'arrivée de sa particule (« préshot »), en bleu, puis reprend la couleur du texte.
+ * particule, envoyée vers la fin du texte affiché (la ligne du bas) ; le mot n'est ajouté au texte qu'à
+ * l'arrivée de sa particule (« préshot »), en bleu, puis reprend la couleur du texte.
  */
 internal class WordStream {
     var layout: TextLayoutResult? = null
@@ -76,8 +76,10 @@ internal class WordStream {
         val ends = (shown until length).filter { text[it].isLetterOrDigit() && (it + 1 >= length || !text[it + 1].isLetterOrDigit()) }
             .map { it + 1 }
         if (ends.isEmpty()) { reveals.add(Triple(shown, length, maxOf(t, lastLaunch + FLIGHT_MS))); shown = length; return }
-        val stagger = minOf(STAGGER_MS, 600L / ends.size)
-        // Les morceaux qui arrivent vite se suivent : jamais deux particules au même instant.
+        // Les morceaux qui arrivent vite se suivent : jamais deux particules au même instant. Si le retard
+        // s'accumule (réponse rapide), les particules partent en rafale pour le rattraper.
+        val behind = lastLaunch - t > 500
+        val stagger = if (behind) 12L else minOf(STAGGER_MS, 600L / ends.size)
         val base = maxOf(t, lastLaunch + stagger)
         var from = shown
         ends.forEachIndexed { k, e ->
@@ -113,14 +115,14 @@ internal fun StreamingText(text: String, stream: WordStream, primary: Boolean, c
         stream.now = System.currentTimeMillis()
     }
     val now = stream.now
-    val styled = if (stream.reveals.isEmpty()) rendered else AnnotatedString.Builder(rendered).apply {
+    // Seulement les mots dont la particule est arrivée : le dernier affiché est toujours en bas de la zone.
+    val visible = stream.reveals.firstOrNull { it.third > now }?.first?.coerceAtMost(rendered.length) ?: rendered.length
+    val shownText = if (visible < rendered.length) rendered.subSequence(0, visible) else rendered
+    val styled = if (stream.reveals.isEmpty()) shownText else AnnotatedString.Builder(shownText).apply {
         stream.reveals.forEach { (start, end, at) ->
-            if (end > rendered.length) return@forEach
+            if (end > visible) return@forEach
             val f = ((now - at).toFloat() / FADE_MS)
-            when {
-                f < 0f -> addStyle(SpanStyle(color = Color.Transparent), start, end)  // particule en route
-                f < 1f -> addStyle(SpanStyle(color = lerp(WORD_BLUE, color, f)), start, end)
-            }
+            if (f in 0f..1f) addStyle(SpanStyle(color = lerp(WORD_BLUE, color, f)), start, end)
         }
     }.toAnnotatedString()
     SelectionContainer {
@@ -134,8 +136,8 @@ internal fun StreamingText(text: String, stream: WordStream, primary: Boolean, c
 
 /**
  * Sur le coin haut gauche de la bulle : une petite boule de particules bleues qui envoie, pour chaque mot qui
- * arrive, une particule avec sa traînée. Elle descend le long de la marge, passe sous le texte et remonte dans
- * son mot par en dessous, chacune par une courbe un peu différente.
+ * arrive, une particule avec sa traînée vers la fin du texte (la ligne du bas, où le mot va s'ajouter),
+ * chacune par une courbe différente (arc ou S).
  * Reste encore un peu après la fin de la réponse, puis s'éteint.
  */
 @Composable
@@ -157,15 +159,12 @@ internal fun OrbOverlay(stream: WordStream, writing: Boolean, modifier: Modifier
         val l = stream.layout
         val tc = stream.textCoords
         val me = own
-        // Cible d'un mot : son milieu, au bas de sa ligne, dans le repère de la bulle.
-        val pos: (Shot) -> Offset? = { shot ->
+        // Cible : la fin du texte affiché (là où le mot va s'ajouter), dans le repère de la bulle.
+        val pos: (Shot) -> Offset? = { _ ->
             if (l == null || tc == null || me == null || !tc.isAttached || !me.isAttached) null
             else {
-                val len = l.layoutInput.text.length
-                val a = l.getCursorRect(shot.start.coerceIn(0, len))
-                val b = l.getCursorRect(shot.end.coerceIn(0, len))
-                val x = if (b.top == a.top) (a.left + b.left) / 2 else b.left
-                runCatching { me.localPositionOf(tc, Offset(x, b.bottom - b.height * 0.15f)) }.getOrNull()
+                val r = l.getCursorRect(l.layoutInput.text.length)
+                runCatching { me.localPositionOf(tc, Offset(r.left + 6.dp.toPx(), r.center.y)) }.getOrNull()
                     ?.let { Offset(it.x.coerceIn(0f, size.width), it.y.coerceIn(0f, size.height)) }
             }
         }
@@ -240,15 +239,15 @@ private class OrbSim {
 
     private fun progress(sh: Shot, now: Long) = (now - sh.launch).toFloat() / (sh.arrive - sh.launch)
 
-    /**
-     * Point de la courbe (Bézier cubique) de la boule au mot, à l'avancement p : elle descend le long de la marge,
-     * passe sous la ligne du mot, et y remonte par en dessous.
-     */
+    /** Point de la courbe (Bézier cubique) de la boule au mot, à l'avancement p : un arc ou un S, au hasard. */
     private fun at(i: Int, p: Float, to: Offset, density: Float): Offset {
         val a = from
-        val below = density * (22f + 22f * j3[i])
-        val c1 = Offset(a.x + j1[i] * 6f * density, to.y + below)
-        val c2 = Offset(to.x + j2[i] * 40f * density - 20f * density, to.y + below * 0.9f)
+        val dx = to.x - a.x; val dy = to.y - a.y
+        // Perpendiculaire à la ligne droite : on écarte les deux points de contrôle de chaque côté.
+        val nx = -dy; val ny = dx
+        val b1 = j1[i] * 0.45f; val b2 = j2[i] * 0.45f
+        val c1 = Offset(a.x + dx / 3 + nx * b1, a.y + dy / 3 + ny * b1)
+        val c2 = Offset(a.x + dx * 2 / 3 + nx * b2, a.y + dy * 2 / 3 + ny * b2)
         val q = 1 - p
         return Offset(
             q * q * q * a.x + 3 * q * q * p * c1.x + 3 * q * p * p * c2.x + p * p * p * to.x,

@@ -95,7 +95,8 @@ private val FIELD_H = 240.dp
 private val MIC_INSET = 20.dp
 private val MIC = 38.dp
 /** Largeur ajoutée à la zone pendant le jaillissement des particules. */
-private val BURST_EXTRA = 120.dp
+private val BURST_EXTRA = 0.dp
+private const val BURST_RAYS = 60
 private val MARGIN = 8.dp
 private val BUBBLE_PAD = 13.dp
 
@@ -295,7 +296,7 @@ private fun MicField(vm: ChatViewModel, right: Boolean, gestures: Modifier, movi
             if (awake.value > 0f) {
                 val b = burst.value
                 particles.step(frame, size.width, size.height, FIELD_W.toPx(), size.height / 2,
-                    energy * (0.3f + 0.7f * awake.value) + 0.8f * b, b)
+                    energy * (0.3f + 0.7f * awake.value) + 0.3f * b, b)
                 drawIntoCanvas { particles.draw(it.nativeCanvas, awake.value, right) }
             }
         }
@@ -357,7 +358,10 @@ private class Particles(private val count: Int, private val density: Float) {
     private val life = IntArray(count)
     private val head = IntArray(count)
     private val filled = IntArray(count)
-    private val kick = FloatArray(count) { 0.4f + Random.nextFloat() * 1.2f }
+    // Jaillissement : vitesse propre et virage de chaque rayon de l'éventail.
+    private val vx = FloatArray(count)
+    private val vy = FloatArray(count)
+    private val turn = FloatArray(count)
     private var w = 0f
     private var h = 0f
     private var band = 0f
@@ -373,10 +377,23 @@ private class Particles(private val count: Int, private val density: Float) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
 
     private fun spawn(i: Int, fromBurst: Boolean = false) {
+        vx[i] = 0f; vy[i] = 0f
+        if (fromBurst) {
+            // Éventail : part du micro, dans toutes les directions vers l'écran (du haut au bas), en s'incurvant.
+            val a = (Random.nextFloat() * 2 - 1) * 1.65f
+            val v = density * 3.1f * (0.7f + 0.6f * Random.nextFloat())
+            vx[i] = cos(a) * v; vy[i] = sin(a) * v
+            turn[i] = (Random.nextFloat() * 2 - 1) * 0.035f
+            val x0 = density * 2f * Random.nextFloat()
+            val y0 = cy + (Random.nextFloat() * 2 - 1) * density * 3f
+            for (k in 0 until trail) { xs[i][k] = x0; ys[i][k] = y0 }
+            head[i] = 0; filled[i] = 1; age[i] = 0
+            life[i] = 45 + Random.nextInt(35)
+            return
+        }
         // Le long du bord de l'écran : serré contre le bord, étiré en hauteur, plus dense au niveau du micro.
-        val x = if (fromBurst) band * 0.25f * Random.nextFloat() else band * Random.nextFloat() * Random.nextFloat()
-        val spread = if (fromBurst) 0.3f else 0.55f
-        val y = cy + (Random.nextFloat() + Random.nextFloat() + Random.nextFloat() - 1.5f) * h * spread
+        val x = band * Random.nextFloat() * Random.nextFloat()
+        val y = cy + (Random.nextFloat() + Random.nextFloat() + Random.nextFloat() - 1.5f) * h * 0.55f
         for (k in 0 until trail) { xs[i][k] = x; ys[i][k] = y }
         head[i] = 0
         filled[i] = 1
@@ -390,7 +407,11 @@ private class Particles(private val count: Int, private val density: Float) {
     fun step(frame: Long, width: Float, height: Float, bandWidth: Float, centerY: Float, energy: Float, burst: Float) {
         if (frame == lastFrame) return
         w = width; h = height; band = bandWidth; cy = centerY
-        if (pendingBurst) { for (i in 0 until count) spawn(i, fromBurst = true); pendingBurst = false; started = true }
+        if (pendingBurst) {
+            // Une soixantaine de rayons ; les autres particules ne naissent qu'ensuite, le long du bord.
+            for (i in 0 until count) { if (i < BURST_RAYS) spawn(i, fromBurst = true) else { spawn(i); age[i] = -Random.nextInt(60) } }
+            pendingBurst = false; started = true
+        }
         if (!started) { for (i in 0 until count) { spawn(i); age[i] = Random.nextInt(life[i]) }; started = true }
         lastFrame = frame
         smoothEnergy += (energy - smoothEnergy) * 0.12f
@@ -407,11 +428,18 @@ private class Particles(private val count: Int, private val density: Float) {
                 sin((u + v) * 1.1f + t * 0.9f) + 0.5f * sin(u * 3.7f - v * 2.9f + t * 1.4f)
             val ang = n * PI.toFloat()
             // Courants surtout verticaux, un léger rappel vers le bord ; au jaillissement, une poussée vers l'écran.
-            val toEdge = -x * 0.012f * (1f - burst)
-            val out = burst * burst * density * 7f * kick[i]
-            val nx = x + cos(ang) * speed * 0.45f + toEdge + out
-            val ny = y + sin(ang) * speed * (1f + burst)
+            val calm = if (vx[i] != 0f || vy[i] != 0f) 0.25f else 1f
+            val toEdge = -x * 0.012f * calm
+            if (vx[i] != 0f || vy[i] != 0f) {
+                // Rayon de l'éventail : tourne un peu et ralentit.
+                val c = cos(turn[i]); val sn = sin(turn[i])
+                val rx = vx[i] * c - vy[i] * sn; val ry = vx[i] * sn + vy[i] * c
+                vx[i] = rx * 0.93f; vy[i] = ry * 0.93f
+            }
+            val nx = x + cos(ang) * speed * 0.45f * calm + toEdge + vx[i]
+            val ny = y + sin(ang) * speed * calm + vy[i]
             age[i]++
+            if (age[i] <= 0) continue  // pas encore née (après le jaillissement)
             if (age[i] > life[i] || nx < -4 || ny < -4 || nx > w + 4 || ny > h + 4) { spawn(i); continue }
             val nh = (hi + 1) % trail
             xs[i][nh] = nx; ys[i][nh] = ny
@@ -433,6 +461,7 @@ private class Particles(private val count: Int, private val density: Float) {
             val n = filled[i]
             if (n < 2) continue
             val hi = head[i]
+            if (age[i] <= 0) continue
             val fade = sin(PI.toFloat() * age[i] / life[i]).coerceAtLeast(0f)
             val v = fade * (1f - distance(xs[i][hi], ys[i][hi]) * 0.9f).coerceIn(0f, 1f)
             val b = (v * buckets).toInt().coerceIn(0, buckets - 1)
@@ -523,7 +552,7 @@ private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, b
                 // Boule bleue en haut à gauche : elle envoie des particules qui forment les mots, tant que la réponse s'écrit.
                 val stream = remember(answer?.started) { WordStream().apply { if (answer?.pending == true) shown = 0 } }
                 val writing = vm.transcribing || (answer?.pending == true && answer.actions.none { it.needsConfirm && it.status == null })
-                Bubble(c.answer, Modifier.padding(start = if (right) 0.dp else 40.dp, end = if (right) 60.dp else 0.dp)
+                Bubble(c.answer, Modifier.padding(start = if (right) 14.dp else 40.dp, end = if (right) 60.dp else 0.dp, top = 6.dp)
                     .clickable(remember { MutableInteractionSource() }, indication = null) { if (long) onBig(true) else onDismiss() },
                     top = 0.dp,
                     overlay = { OrbOverlay(stream, writing, Modifier.matchParentSize()) }) {
