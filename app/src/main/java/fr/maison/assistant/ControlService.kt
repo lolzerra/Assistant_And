@@ -432,6 +432,7 @@ class ControlService : AccessibilityService() {
                 val kind = when {
                     n.isEditable -> if (n.isPassword) "motdepasse" else if (n.isFocused) "champ(actif)" else "champ"
                     n.isCheckable -> if (n.isChecked) "case(cochée)" else "case"
+                    clickable && looksLikeImage(n, r) -> "image"  // photo de profil, vignette, icône : souvent pas le bon endroit
                     clickable -> "bouton"
                     n.isScrollable -> "défilable"
                     else -> "texte"
@@ -448,6 +449,21 @@ class ControlService : AccessibilityService() {
         var textsLeft = (MAX_ELEMENTS - out.count { it.kind != "texte" }).coerceAtLeast(8)
         return out.filter { it.kind != "texte" || textsLeft-- > 0 }.take(MAX_ELEMENTS)
             .mapIndexed { i, e -> El("e${i + 1}", e.label, e.kind, e.rect, e.node, e.editable, e.password, e.clickable) }
+    }
+
+    /**
+     * Bouton qui n'est qu'une image (photo de profil, vignette, icône) : pas de texte affiché, seulement une description,
+     * et une forme à peu près carrée et petite. Dans Snapchat, la photo de profil porte le nom du contact : sans ce
+     * repère, l'assistant la prenait pour le nom.
+     */
+    private fun looksLikeImage(n: AccessibilityNodeInfo, r: Rect): Boolean {
+        val cls = n.className?.toString().orEmpty()
+        if ("ImageView" in cls) return true
+        if ("Button" in cls) return false
+        if (n.text?.isNotBlank() == true || n.contentDescription.isNullOrBlank()) return false
+        val w = r.width().toFloat()
+        val h = r.height().toFloat()
+        return w < metrics().widthPixels * 0.25f && kotlin.math.abs(w - h) < 0.25f * maxOf(w, h)
     }
 
     private fun metrics(): DisplayMetrics {
