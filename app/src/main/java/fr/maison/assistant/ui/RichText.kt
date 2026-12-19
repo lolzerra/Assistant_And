@@ -29,6 +29,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.viewinterop.AndroidView
+import android.webkit.WebView
 import fr.maison.assistant.ChatViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -42,6 +45,7 @@ fun RichText(vm: ChatViewModel, text: String) {
         parts.forEach { part ->
             when (part) {
                 is WebImages.Part.Picture -> WebImage(vm, part.path, part.alt)
+                is WebImages.Part.Chart -> StockChart(vm, part.id, part.alt)
                 is WebImages.Part.Prose -> if (part.text.isNotBlank())
                     SelectionContainer { Text(Markdown.render(part.text.trim('\n')), color = colors.onBackground) }
             }
@@ -68,13 +72,60 @@ private fun WebImage(vm: ChatViewModel, path: String, alt: String) {
     }
 }
 
+/** Graphique boursier : la page du site (données incluses) affichée dans une WebView, sans accès au réseau. */
+@Composable
+private fun StockChart(vm: ChatViewModel, id: Int, alt: String) {
+    val html by produceState(StockCharts.cache.get(id), id) {
+        if (value == null) value = withContext(Dispatchers.IO) {
+            runCatching { vm.api.chartHtml(id) }.getOrNull()?.also { StockCharts.cache.put(id, it) }
+        }
+    }
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val shape = RoundedCornerShape(12.dp)
+    val modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth().height(400.dp).clip(shape)
+    val page = html
+    if (page == null) {
+        Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant, shape)) {
+            Text("📈 $alt", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
+        }
+        return
+    }
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            WebView(ctx).apply {
+                settings.javaScriptEnabled = true
+                settings.blockNetworkLoads = true  // tout est dans la page : rien à aller chercher
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                isVerticalScrollBarEnabled = false
+                isHorizontalScrollBarEnabled = false
+            }
+        },
+        update = { web ->
+            val key = "$id-$dark"
+            if (web.tag != key) {
+                web.tag = key
+                web.loadDataWithBaseURL("https://graphique.invalid/?theme=${if (dark) "dark" else "light"}", page,
+                    "text/html", "utf-8", null)
+            }
+        },
+    )
+}
+
+object StockCharts {
+    val cache = LruCache<Int, String>(12)
+}
+
 object WebImages {
     sealed class Part {
         data class Prose(val text: String) : Part()
         data class Picture(val alt: String, val path: String) : Part()
+        data class Chart(val alt: String, val id: Int) : Part()  // graphique boursier interactif (outil courbe_bourse)
     }
 
-    private val pattern = Regex("""!\[([^\]]*)]\((/api/web_images/[0-9a-f]{20}\.jpg)\)""")
+    private val pattern = Regex("""!\[([^\]]*)]\((/api/web_images/[0-9a-f]{20}\.jpg|/api/charts/(\d+))\)""")
     val cache = LruCache<String, ImageBitmap>(24)
 
     fun split(text: String): List<Part> {
@@ -82,7 +133,8 @@ object WebImages {
         var pos = 0
         for (m in pattern.findAll(text)) {
             out += Part.Prose(text.substring(pos, m.range.first))
-            out += Part.Picture(m.groupValues[1], m.groupValues[2])
+            out += if (m.groupValues[3].isNotEmpty()) Part.Chart(m.groupValues[1], m.groupValues[3].toInt())
+            else Part.Picture(m.groupValues[1], m.groupValues[2])
             pos = m.range.last + 1
         }
         out += Part.Prose(text.substring(pos))

@@ -613,7 +613,7 @@ private fun AnswerContent(vm: ChatViewModel, answer: Msg?, full: Boolean, stream
         }
         Column {
             // Texte sans image : les mots arrivent en bleu (avec la boule) ; avec des images, l'affichage habituel.
-            val plain = remember(answer.text) { WebImages.split(answer.text).none { it is WebImages.Part.Picture } }
+            val plain = remember(answer.text) { WebImages.split(answer.text).all { it is WebImages.Part.Prose } }
             when {
                 full -> RichText(vm, answer.text)
                 stream != null && plain -> FadingTop(BUBBLE_PAD, { onLong(it); stream.overflow = it }) { primary -> StreamingText(answer.text.trim('\n'), stream, primary, c.text) }

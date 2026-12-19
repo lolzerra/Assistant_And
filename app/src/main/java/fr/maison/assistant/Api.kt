@@ -204,6 +204,9 @@ class Api(private val prefs: Prefs) {
         http.newCall(request(path).get().build()).execute().checked().use { it.body!!.bytes() }
     }
 
+    /** Page du graphique boursier n° id (outil courbe_bourse), avec ses données incluses. */
+    suspend fun chartHtml(id: Int): String = call(request("/api/charts/$id").get().build())
+
     /** Clé qui signe les alertes du site (veille…) relayées par Home Assistant. */
     suspend fun alertKey(): String = JSONObject(call(request("/api/app/alert_key").get().build())).getString("key")
 
