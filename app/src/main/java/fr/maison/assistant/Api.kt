@@ -13,6 +13,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import okio.source
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -169,6 +170,22 @@ class Api(private val prefs: Prefs) {
         val url = "/api/attachments?name=" + URLEncoder.encode(name, "UTF-8")
         val res = call(request(url).post(bytes.toRequestBody("image/jpeg".toMediaType())).build())
         return JSONObject(res).getInt("id")
+    }
+
+    /** Envoie une vidéo en la lisant au fil de l'eau (elle peut peser des centaines de Mo) ; renvoie l'identifiant. */
+    suspend fun uploadVideo(context: android.content.Context, name: String, uri: android.net.Uri): Int {
+        val cr = context.contentResolver
+        val type = (cr.getType(uri) ?: "video/mp4").toMediaType()
+        val length = Videos.size(context, uri)
+        val body = object : okhttp3.RequestBody() {
+            override fun contentType() = type
+            override fun contentLength() = length
+            override fun writeTo(sink: okio.BufferedSink) {
+                cr.openInputStream(uri)!!.use { sink.writeAll(it.source()) }
+            }
+        }
+        val url = "/api/attachments?name=" + URLEncoder.encode(name, "UTF-8")
+        return JSONObject(call(request(url).post(body).build())).getInt("id")
     }
 
     /** Résultat d'une action demandée pendant la réponse (le serveur l'attend pour continuer). */

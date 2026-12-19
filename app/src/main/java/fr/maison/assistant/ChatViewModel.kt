@@ -33,8 +33,9 @@ data class Msg(
     val started: Long = 0L,      // SystemClock.elapsedRealtime() à l'envoi, pour le compteur de secondes
 )
 
-class Attachment(val label: String, val bytes: ByteArray) {
-    val thumb: ImageBitmap? = Images.thumb(bytes)
+/** Pièce jointe en attente : une image préparée (bytes), ou une vidéo lue directement depuis le téléphone (video). */
+class Attachment(val label: String, val bytes: ByteArray, val video: Uri? = null, videoThumb: ImageBitmap? = null) {
+    val thumb: ImageBitmap? = if (video != null) videoThumb else Images.thumb(bytes)
 }
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
@@ -165,6 +166,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Pièces jointes ----------
 
     fun attachUri(uri: Uri, label: String = "Photo") = viewModelScope.launch {
+        val app = getApplication<Application>()
+        if (Videos.isVideo(app, uri)) {
+            runCatching { withContext(Dispatchers.IO) { Videos.check(app, uri) } }
+                .onSuccess { attachments.add(Attachment("Video", ByteArray(0), uri, it)) }
+                .onFailure { notice = "Vidéo impossible à joindre : ${it.message}" }
+            return@launch
+        }
         runCatching { Images.fromUri(getApplication(), uri) }
             .onSuccess { attachments.add(Attachment(label, it)) }
             .onFailure { notice = "Image illisible : ${it.message}" }
@@ -308,7 +316,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 if (prefs.conversation == 0) prefs.conversation = api.newConversation(prefs.model)
                 shown = prefs.conversation
-                val ids = files.mapIndexed { i, a -> api.uploadImage("${a.label.lowercase()}-${i + 1}.jpg", a.bytes) }
+                if (files.any { it.video != null }) {
+                    // Envoi puis réduction de la vidéo par le site : peut prendre un moment.
+                    messages[index] = messages[index].copy(phases = listOf("Envoi de la vidéo"))
+                }
+                val app = getApplication<Application>()
+                val ids = files.mapIndexed { i, a ->
+                    if (a.video != null) api.uploadVideo(app, "video-${i + 1}.${Videos.extension(app, a.video)}", a.video)
+                    else api.uploadImage("${a.label.lowercase()}-${i + 1}.jpg", a.bytes)
+                }
                 val body = JSONObject()
                     .put("content", if (note != null) "($note)\n\n$text" else text)
                     .put("attachments", JSONArray(ids))

@@ -156,16 +156,16 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit, hasMicPermission: () -
                     IconButton(onClick = { imageMenu = true }) {
                         // Point sur l'icône : une capture de l'écran est prête à être jointe
                         BadgedBox(badge = { if (screenshot != null) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
-                            Icon(Icons.Default.AddPhotoAlternate, "Joindre une image")
+                            Icon(Icons.Default.AddPhotoAlternate, "Joindre une image ou une vidéo")
                         }
                     }
                     DropdownMenu(expanded = imageMenu, onDismissRequest = { imageMenu = false }) {
                         DropdownMenuItem(
-                            text = { Text("Galerie") },
+                            text = { Text("Photos et vidéos") },
                             leadingIcon = { Icon(Icons.Default.Image, null) },
                             onClick = {
                                 imageMenu = false
-                                pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                             },
                         )
                         DropdownMenuItem(

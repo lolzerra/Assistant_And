@@ -276,11 +276,11 @@ private fun ImageMenu(vm: ChatViewModel) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { uris -> uris.forEach { vm.attachUri(it) } }
     val shoot = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> cameraFile?.let { if (ok) vm.attachFile(it, "Photo") } }
     Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Default.AddPhotoAlternate, "Joindre une image") }
+        IconButton(onClick = { open = true }) { Icon(Icons.Default.AddPhotoAlternate, "Joindre une image ou une vidéo") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("Galerie") }, leadingIcon = { Icon(Icons.Default.Image, null) }, onClick = {
+            DropdownMenuItem(text = { Text("Photos et vidéos") }, leadingIcon = { Icon(Icons.Default.Image, null) }, onClick = {
                 open = false
-                pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             })
             DropdownMenuItem(text = { Text("Appareil photo") }, leadingIcon = { Icon(Icons.Default.PhotoCamera, null) }, onClick = {
                 open = false
