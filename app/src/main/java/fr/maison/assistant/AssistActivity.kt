@@ -88,6 +88,12 @@ class AssistActivity : ComponentActivity() {
         }
         // « Ho Filipe » entendu pendant que la fenêtre est ouverte : le micro du panneau épuré ressort du bord avec
         // son jaillissement de particules (on voit que le mot a été entendu), puis on écoute (sauf si c'est déjà le cas).
+        // Contrôle du téléphone : le panneau se range pour laisser voir (et capturer) l'appli contrôlée ; la bulle reste.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                ControlService.active.collect { if (it && !compact) moveTaskToBack(true) }
+            }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 WakeWord.heard.collect {

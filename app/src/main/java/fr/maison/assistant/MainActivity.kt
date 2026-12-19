@@ -17,6 +17,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import fr.maison.assistant.ui.ChatScreen
 import fr.maison.assistant.ui.SettingsScreen
 
@@ -35,6 +39,12 @@ class MainActivity : ComponentActivity() {
                 var settings by rememberSaveable { mutableStateOf(!vm.prefs.loggedIn) }
                 if (settings) SettingsScreen(vm, onClose = { settings = false })
                 else ChatScreen(vm, onSettings = { settings = true }, hasMicPermission = ::hasMic)
+            }
+        }
+        // Contrôle du téléphone : l'appli se range pour laisser voir (et capturer) l'appli contrôlée.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                ControlService.active.collect { if (it) moveTaskToBack(true) }
             }
         }
     }

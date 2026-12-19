@@ -132,6 +132,20 @@
             </intent-filter>
         </service>
 
+        <!-- Contrôle du téléphone (curseur, clics, lecture de l'écran) : activé par l'utilisateur dans l'accessibilité -->
+        <service
+            android:name=".ControlService"
+            android:exported="false"
+            android:label="Assistant : contrôle du téléphone"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/control_service" />
+        </service>
+
         <!-- Lecture des notifications, réponses, musique : activé par l'utilisateur dans les réglages Android -->
         <service
             android:name=".NotifService"

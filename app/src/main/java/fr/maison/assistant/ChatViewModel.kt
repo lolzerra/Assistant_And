@@ -326,6 +326,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         attachments.clear()
         notice = null
         speaker.stop()
+        ControlService.stopped = false  // nouvelle demande : le contrôle du téléphone est de nouveau permis
         busy = true
         messages.add(Msg(user = true, text = text, thumbs = files.mapNotNull { it.thumb }))
         messages.add(Msg(user = false, text = "", pending = true, phases = listOf("Lecture de la conversation"),
@@ -432,6 +433,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                     }
                                     "PHOTOS:${ids.joinToString(",")}" to "🖼 ${ids.size} photo${if (ids.size > 1) "s" else ""} jointe${if (ids.size > 1) "s" else ""}"
                                 }.getOrElse { "Erreur : envoi des photos impossible (${it.message})." to "⚠ Photos non envoyées" }
+                            } else if (a.name == "telephone_controle") {
+                                // Contrôle du téléphone : action faite, puis capture + liste des boutons pour le modèle.
+                                val r = ControlService.run(q)
+                                if (r.image == null) r.text to r.status
+                                else runCatching { "ECRAN:${api.uploadImage("ecran.jpg", r.image)}\n${r.text}" to r.status }
+                                    .getOrElse { "${r.text}\n(Capture non envoyée : ${it.message})" to r.status }
                             } else if (a.name == "telephone_mode_navigation") {
                                 if (q.optBoolean("actif", true)) NavMode.enable(getApplication()) else NavMode.disable(getApplication())
                             } else if (a.name == "telephone_connexions") {
@@ -482,6 +489,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (e.message?.contains("Conversation introuvable") == true) prefs.conversation = 0
                 messages[index] = messages[index].copy(text = reply, pending = false, error = e.message ?: "Erreur")
             } finally {
+                ControlService.finish()  // curseur et bouton « Arrêter » disparaissent avec la fin de la réponse
                 busy = false
                 sending = null
             }
@@ -547,6 +555,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         "telephone_playlists" -> "🎵 Liste des playlists"
         "telephone_contact" -> "👤 Contact : ${tool.optString("nom")}"
         "telephone_capture_ecran" -> "📸 Regarde l'écran"
+        "telephone_controle" -> "🖱 Contrôle : " + when (tool.optString("action")) {
+            "regarder" -> "regarde l'écran"; "pointer" -> "déplace le curseur"; "cliquer" -> "clic"
+            "appui_long" -> "appui long"; "defiler" -> "défile vers le ${tool.optString("direction", "bas")}"
+            "glisser" -> "glisse"; "ecrire" -> "écrit"; "touche" -> "touche ${tool.optString("touche")}"
+            "terminer" -> "fin"; else -> tool.optString("action")
+        }
         "telephone_galerie" -> "🖼 Galerie"
         "telephone_mot_eveil" -> "🎙 « Ho Filipe »"
         "telephone_connexions" -> "📶 Bluetooth et localisation"

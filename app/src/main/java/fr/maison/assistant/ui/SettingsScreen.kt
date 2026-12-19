@@ -277,6 +277,11 @@ private fun PermissionsTab() {
     PermissionRow("Accès aux notifications", "lire et répondre aux messages, piloter la musique", NotifService.enabled(context)) {
         open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
+    PermissionRow("Contrôle du téléphone", "voir l'écran, cliquer, écrire (service d'accessibilité)", ControlService.enabled()) {
+        open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    }
+    Hint("Accessibilité → Applis installées → « Assistant : contrôle du téléphone ». Si c'est grisé : fiche de l'appli → ⋮ → " +
+        "« Autoriser les paramètres restreints », puis réessaie.")
     PermissionRow("Ne pas déranger", "l'activer ou le couper", nm.isNotificationPolicyAccessGranted) {
         open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
     }
