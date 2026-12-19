@@ -34,8 +34,12 @@ data class Msg(
 )
 
 /** Pièce jointe en attente : une image préparée (bytes), ou une vidéo lue directement depuis le téléphone (video). */
-class Attachment(val label: String, val bytes: ByteArray, val video: Uri? = null, videoThumb: ImageBitmap? = null) {
+class Attachment(val label: String, val bytes: ByteArray, val video: Uri? = null, videoThumb: ImageBitmap? = null,
+                 val source: Videos.Source? = null) {
     val thumb: ImageBitmap? = if (video != null) videoThumb else Images.thumb(bytes)
+    /** Vidéo : qualité (plus grand côté, px) et images par seconde lues par le modèle, réglables avant l'envoi. */
+    var side by androidx.compose.runtime.mutableIntStateOf(Videos.DEFAULT_SIDE)
+    var fps by androidx.compose.runtime.mutableIntStateOf(Videos.DEFAULT_FPS)
 }
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
@@ -168,8 +172,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun attachUri(uri: Uri, label: String = "Photo") = viewModelScope.launch {
         val app = getApplication<Application>()
         if (Videos.isVideo(app, uri)) {
-            runCatching { withContext(Dispatchers.IO) { Videos.check(app, uri) } }
-                .onSuccess { attachments.add(Attachment("Video", ByteArray(0), uri, it)) }
+            runCatching { withContext(Dispatchers.IO) { Videos.check(app, uri) to Videos.source(app, uri) } }
+                .onSuccess { (thumb, src) -> attachments.add(Attachment("Video", ByteArray(0), uri, thumb, src)) }
                 .onFailure { notice = "Vidéo impossible à joindre : ${it.message}" }
             return@launch
         }
@@ -345,7 +349,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val app = getApplication<Application>()
                 val ids = files.mapIndexed { i, a ->
-                    if (a.video != null) api.uploadVideo(app, "video-${i + 1}.${Videos.extension(app, a.video)}", a.video)
+                    if (a.video != null) api.uploadVideo(app, "video-${i + 1}.${Videos.extension(app, a.video)}", a.video, a.side, a.fps)
                     else api.uploadImage("${a.label.lowercase()}-${i + 1}.jpg", a.bytes)
                 }
                 val body = JSONObject()

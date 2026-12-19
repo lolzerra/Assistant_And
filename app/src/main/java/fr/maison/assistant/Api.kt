@@ -173,7 +173,8 @@ class Api(private val prefs: Prefs) {
     }
 
     /** Envoie une vidéo en la lisant au fil de l'eau (elle peut peser des centaines de Mo) ; renvoie l'identifiant. */
-    suspend fun uploadVideo(context: android.content.Context, name: String, uri: android.net.Uri): Int {
+    suspend fun uploadVideo(context: android.content.Context, name: String, uri: android.net.Uri,
+                            side: Int = Videos.DEFAULT_SIDE, fps: Int = Videos.DEFAULT_FPS): Int {
         val cr = context.contentResolver
         val type = (cr.getType(uri) ?: "video/mp4").toMediaType()
         val length = Videos.size(context, uri)
@@ -184,7 +185,7 @@ class Api(private val prefs: Prefs) {
                 cr.openInputStream(uri)!!.use { sink.writeAll(it.source()) }
             }
         }
-        val url = "/api/attachments?name=" + URLEncoder.encode(name, "UTF-8")
+        val url = "/api/attachments?name=" + URLEncoder.encode(name, "UTF-8") + "&side=$side&fps=$fps"
         return JSONObject(call(request(url).post(body).build())).getInt("id")
     }
 

@@ -143,9 +143,7 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit, hasMicPermission: () -
             if (vm.attachments.isNotEmpty()) {
                 LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(vm.attachments) { a ->
-                        InputChip(selected = false, onClick = { vm.removeAttachment(a) },
-                            label = { a.thumb?.let { Thumb(it, 40.dp) } ?: Text(a.label) },
-                            trailingIcon = { Icon(Icons.Default.Close, "Retirer", Modifier.size(16.dp)) })
+                        AttachmentChip(vm, a, 40.dp) { img, size -> Thumb(img, size) }
                     }
                 }
             }

@@ -16,6 +16,72 @@ import androidx.compose.ui.graphics.asImageBitmap
 object Videos {
     const val MAX_BYTES = 400L * 1024 * 1024  // même limite que le site
 
+    // Mêmes règles que le site (files.py) : paliers de qualité, 2 min et 768 images au plus, budget de Qwen 4.
+    val SIDES = listOf(360, 480, 640, 854, 1280, 1920)
+    val SIDE_NAMES = mapOf(360 to "360p", 480 to "480p", 640 to "640p", 854 to "480p large", 1280 to "720p", 1920 to "1080p")
+    const val DEFAULT_SIDE = 640
+    const val DEFAULT_FPS = 2
+    private const val MAX_SECONDS = 120.0
+    private const val MAX_FRAMES = 768
+    private const val BUDGET = 25_165_824.0  // pixels pour toute la vidéo : au-delà, Qwen 4 réduit chaque image
+
+    /** Vidéo d'origine : durée et taille affichée (rotation comprise). */
+    data class Source(val seconds: Double, val w: Int, val h: Int)
+
+    /** Ce que le modèle lira avec ces réglages. */
+    data class Plan(val w: Int, val h: Int, val modelW: Int, val modelH: Int, val seconds: Double, val frames: Int,
+                    val tokens: Int, val cut: Boolean) {
+        /** Mesuré sur Qwen 4 (MI50) : ~520 tokens/s plus ~0,07 s par image. */
+        val readSeconds get() = tokens / 520.0 + frames * 0.07
+        val reduced get() = modelW * modelH < w * h * 0.8
+    }
+
+    /** Paliers utiles : au-dessus de la taille d'origine, l'image ne change plus. */
+    fun sidesFor(src: Source): List<Int> {
+        val long = maxOf(src.w, src.h)
+        val out = mutableListOf<Int>()
+        for (s in SIDES) { out += s; if (s >= long) break }
+        return out
+    }
+
+    fun plan(src: Source, side: Int, fps: Int): Plan {
+        val scale = minOf(1.0, side.toDouble() / maxOf(src.w, src.h))
+        val w = maxOf(2, Math.round(src.w * scale / 2).toInt() * 2)
+        val h = maxOf(2, Math.round(src.h * scale / 2).toInt() * 2)
+        val seconds = minOf(src.seconds, MAX_SECONDS, MAX_FRAMES.toDouble() / fps)
+        val frames = maxOf(4, Math.round(seconds * fps).toInt())
+        // smart_resize de Qwen3-VL dans llama.cpp : blocs de 32 px, budget partagé par toutes les images
+        val f = 32
+        val t = Math.round(frames / 2.0).toInt() * 2
+        var hb = Math.round(h.toDouble() / f).toInt() * f
+        var wb = Math.round(w.toDouble() / f).toInt() * f
+        if (t.toDouble() * hb * wb > BUDGET) {
+            val beta = Math.sqrt(frames.toDouble() * h * w / BUDGET)
+            hb = (h / beta / f).toInt() * f
+            wb = (w / beta / f).toInt() * f
+        }
+        val mw = maxOf(f, wb)
+        val mh = maxOf(f, hb)
+        val tokens = (frames + 1) / 2 * (mw * mh / 1024 + 10) + 5
+        return Plan(w, h, mw, mh, seconds, frames, tokens, src.seconds > seconds + 1)
+    }
+
+    fun source(context: Context, uri: Uri): Source? = runCatching {
+        MediaMetadataRetriever().run {
+            try {
+                setDataSource(context, uri)
+                fun num(key: Int) = extractMetadata(key)?.toDoubleOrNull() ?: 0.0
+                val ms = num(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                var w = num(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH).toInt()
+                var h = num(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt()
+                if (num(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION).toInt() % 180 == 90) { val x = w; w = h; h = x }
+                if (ms > 0 && w > 0 && h > 0) Source(ms / 1000, w, h) else null
+            } finally {
+                release()
+            }
+        }
+    }.getOrNull()
+
     fun isVideo(context: Context, uri: Uri) = context.contentResolver.getType(uri)?.startsWith("video/") == true
 
     fun size(context: Context, uri: Uri): Long =

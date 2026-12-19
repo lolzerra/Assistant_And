@@ -187,9 +187,7 @@ private fun Attachments(vm: ChatViewModel) {
     if (vm.attachments.isEmpty()) return
     LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(vm.attachments) { a ->
-            InputChip(selected = false, onClick = { vm.removeAttachment(a) },
-                label = { a.thumb?.let { Thumb(it, 36.dp) } ?: Text(a.label) },
-                trailingIcon = { Icon(Icons.Default.Close, "Retirer", Modifier.size(16.dp)) })
+            AttachmentChip(vm, a, 36.dp) { img, size -> Thumb(img, size) }
         }
     }
 }
