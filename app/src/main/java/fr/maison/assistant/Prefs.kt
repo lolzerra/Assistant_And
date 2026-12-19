@@ -82,6 +82,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("nav_auto_mic", true)
         set(v) = p.edit().putBoolean("nav_auto_mic", v).apply()
 
+    /** Bouton lecture/pause du casque ou de la voiture : termine la dictée et l'envoie. */
+    var mediaButtonEndsDictation: Boolean
+        get() = p.getBoolean("media_button_ends_dictation", true)
+        set(v) = p.edit().putBoolean("media_button_ends_dictation", v).apply()
+
     var navApp: String  // appli du mode navigation lancé à la main : "maps" ou "waze"
         get() = p.getString("nav_app", "maps") ?: "maps"
         set(v) = p.edit().putString("nav_app", v).apply()
