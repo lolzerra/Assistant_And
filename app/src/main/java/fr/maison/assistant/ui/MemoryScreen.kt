@@ -1,6 +1,10 @@
 package fr.maison.assistant.ui
 
+import android.content.Intent
 import android.text.format.DateUtils
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.verticalScroll
@@ -115,6 +119,7 @@ private fun MemoryDialog(vm: ChatViewModel, onDismiss: () -> Unit) {
                     Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Mémoire de contrôle") })
                 }
                 if (tab == 1) {
+                    ControlTipAdd { pkg, app, title, text -> act { vm.api.controlTipAdd(pkg, app, title, text) } }
                     ControlTips(tips) { t -> tips = tips?.minus(t); act { vm.api.controlTipDelete(t.id) } }
                     error?.let { Text("⚠ $it", color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                     return@Column
@@ -200,6 +205,47 @@ private fun MemoryDialog(vm: ChatViewModel, onDismiss: () -> Unit) {
     }
 }
 
+/** Bouton « Ajouter une astuce » : choix de l'appli parmi celles du téléphone, titre, description. */
+@Composable
+private fun ControlTipAdd(onAdd: (pkg: String, app: String, title: String, text: String) -> Unit) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    var app by remember { mutableStateOf<Pair<String, String>?>(null) }  // nom, paquet
+    var picking by remember { mutableStateOf(false) }
+    var title by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf("") }
+    val apps = remember {
+        val pm = context.packageManager
+        pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+            .filter { it.second != context.packageName }.distinctBy { it.second }.sortedBy { it.first.lowercase() }
+    }
+    if (!open) {
+        OutlinedButton(onClick = { open = true }) { Text("＋ Ajouter une astuce") }
+        return
+    }
+    Box {
+        OutlinedButton(onClick = { picking = true }, Modifier.fillMaxWidth()) {
+            Text(app?.first ?: "Choisir l'appli…")
+        }
+        DropdownMenu(expanded = picking, onDismissRequest = { picking = false }, modifier = Modifier.heightIn(max = 360.dp)) {
+            apps.forEach { a -> DropdownMenuItem(text = { Text(a.first) }, onClick = { app = a; picking = false }) }
+        }
+    }
+    OutlinedTextField(title, { title = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text("Titre, ex. « Ouvrir une conversation »") })
+    OutlinedTextField(text, { text = it.take(300) }, Modifier.fillMaxWidth(), minLines = 2,
+        label = { Text("Description, ex. « Appuyer sur le nom de la personne »") })
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        TextButton(onClick = { open = false; title = ""; text = "" }) { Text("Annuler") }
+        TextButton(enabled = app != null && text.isNotBlank(), onClick = {
+            val a = app ?: return@TextButton
+            onAdd(a.second, a.first, title.trim(), text.trim())
+            open = false; title = ""; text = ""
+        }) { Text("Ajouter") }
+    }
+}
+
 /** Astuces notées par l'assistant pendant le contrôle du téléphone, groupées par appli. */
 @Composable
 private fun ControlTips(tips: List<Api.ControlTip>?, onDelete: (Api.ControlTip) -> Unit) {
@@ -217,6 +263,7 @@ private fun ControlTips(tips: List<Api.ControlTip>?, onDelete: (Api.ControlTip) 
                 items(list, key = { it.id }) { t ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
+                            if (t.title.isNotBlank()) Text(t.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             Text(t.tip, fontSize = 14.sp)
                             Text(DateUtils.getRelativeTimeSpanString(t.created).toString(), fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -30,6 +30,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -337,6 +338,8 @@ private fun AccountTab(vm: ChatViewModel, loggedIn: Boolean, setLoggedIn: (Boole
     var instructions by remember { mutableStateOf(p.instructions) }
     var status by remember { mutableStateOf<String?>(null) }
     var update by remember { mutableStateOf<Updater.Release?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<Float?>(null) }  // null : taille inconnue
 
     Section("Serveur et compte", first = true)
     OutlinedTextField(server, { server = it; if (loggedIn) p.server = it }, Modifier.fillMaxWidth(), label = { Text("Adresse du site") },
@@ -381,13 +384,27 @@ private fun AccountTab(vm: ChatViewModel, loggedIn: Boolean, setLoggedIn: (Boole
             }
         }) { Text("Vérifier") }
         update?.let { r ->
-            Button(onClick = {
+            Button(enabled = !downloading, onClick = {
                 scope.launch {
+                    downloading = true
+                    progress = 0f
                     status = "Téléchargement de la ${r.version}…"
-                    runCatching { Updater.install(context, r) }.onFailure { status = "⚠ ${it.message}" }
+                    runCatching { Updater.install(context, r) { progress = it } }
+                        .onSuccess { status = "Prêt ✓ : l'installeur d'Android s'ouvre" }
+                        .onFailure { progress = null; downloading = false; status = "⚠ ${it.message}" }
+                    downloading = false
                 }
             }) { Text("Installer la ${r.version}") }
         }
+    }
+    if (downloading || progress == 1f) {
+        // Barre de téléchargement : bleue pendant le téléchargement, verte quand l'APK est prêt.
+        val ready = progress == 1f
+        val color = if (ready) androidx.compose.ui.graphics.Color(0xFF2E7D32) else MaterialTheme.colorScheme.primary
+        val p = progress
+        if (p == null) LinearProgressIndicator(Modifier.fillMaxWidth(), color = color)
+        else LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth(), color = color)
+        if (!ready && p != null) Text("${(p * 100).toInt()} %", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
     }
     status?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }

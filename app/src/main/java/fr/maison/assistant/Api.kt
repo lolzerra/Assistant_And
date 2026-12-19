@@ -104,15 +104,22 @@ class Api(private val prefs: Prefs) {
         }
     }
 
-    data class ControlTip(val id: Int, val app: String, val tip: String, val created: Long)
+    data class ControlTip(val id: Int, val app: String, val title: String, val tip: String, val created: Long)
 
     /** Mémoire de contrôle : astuces notées par l'assistant quand il pilote le téléphone, par appli. */
     suspend fun controlTips(): List<ControlTip> {
         val arr = JSONObject(call(request("/api/control_tips").get().build())).getJSONArray("tips")
         return List(arr.length()) { i ->
             val t = arr.getJSONObject(i)
-            ControlTip(t.getInt("id"), t.optString("app"), t.getString("tip"), (t.optDouble("created_at", 0.0) * 1000).toLong())
+            ControlTip(t.getInt("id"), t.optString("app"), t.optString("title"), t.getString("tip"),
+                (t.optDouble("created_at", 0.0) * 1000).toLong())
         }
+    }
+
+    /** Astuce ajoutée à la main : appli (nom et paquet), titre facultatif, description. */
+    suspend fun controlTipAdd(pkg: String, app: String, title: String, text: String) {
+        val body = JSONObject().put("package", pkg).put("app", app).put("titre", title).put("texte", text)
+        call(request("/api/control_tips").post(body.toString().toRequestBody(json)).build())
     }
 
     suspend fun controlTipDelete(id: Int) {

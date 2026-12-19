@@ -44,14 +44,34 @@ object Updater {
     }
 
     /** Télécharge l'APK puis ouvre l'installeur d'Android (il demande confirmation). */
-    suspend fun install(context: Context, release: Release) {
+    suspend fun install(context: Context, release: Release, onProgress: (Float?) -> Unit = {}) {
         val file = File(context.cacheDir, "mise-a-jour.apk")
         withContext(Dispatchers.IO) {
             http.newCall(Request.Builder().url(release.apkUrl).build()).execute().use { res ->
                 if (!res.isSuccessful) throw ApiError("Téléchargement impossible (${res.code})")
-                file.outputStream().use { out -> res.body!!.byteStream().copyTo(out) }
+                val body = res.body!!
+                val total = body.contentLength()  // -1 si inconnue : barre indéterminée
+                var done = 0L
+                var shown = -1
+                file.outputStream().use { out ->
+                    body.byteStream().use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            done += n
+                            val pct = if (total > 0) (done * 100 / total).toInt() else -1
+                            if (pct != shown) {
+                                shown = pct
+                                withContext(Dispatchers.Main) { onProgress(if (total > 0) done.toFloat() / total else null) }
+                            }
+                        }
+                    }
+                }
             }
         }
+        onProgress(1f)
         if (!context.packageManager.canRequestPackageInstalls()) {
             context.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
