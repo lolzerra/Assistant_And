@@ -82,7 +82,10 @@ private fun StockChart(vm: ChatViewModel, id: Int, alt: String) {
     }
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val shape = RoundedCornerShape(12.dp)
-    val modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth().height(400.dp).clip(shape)
+    // Hauteur donnée par la page elle-même (en px CSS = dp), pour que le cadre colle au graphique
+    var pageHeight by remember(id) { mutableStateOf(StockCharts.heights.get(id) ?: 0) }
+    val modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth()
+        .height(if (pageHeight > 0) pageHeight.dp else 300.dp).clip(shape)
     val page = html
     if (page == null) {
         Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant, shape)) {
@@ -98,6 +101,13 @@ private fun StockChart(vm: ChatViewModel, id: Int, alt: String) {
                 settings.blockNetworkLoads = true  // tout est dans la page : rien à aller chercher
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
+                settings.textZoom = 100  // taille du texte fixe : sans ça, la taille de police d'Android grossit tout le graphique
+                addJavascriptInterface(object {
+                    @android.webkit.JavascriptInterface
+                    fun height(h: Int) {
+                        if (h in 80..900) post { pageHeight = h; StockCharts.heights.put(id, h) }
+                    }
+                }, "AppChart")
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
@@ -107,7 +117,7 @@ private fun StockChart(vm: ChatViewModel, id: Int, alt: String) {
             val key = "$id-$dark"
             if (web.tag != key) {
                 web.tag = key
-                web.loadDataWithBaseURL("https://graphique.invalid/?theme=${if (dark) "dark" else "light"}", page,
+                web.loadDataWithBaseURL("https://graphique.invalid/?embed=app&theme=${if (dark) "dark" else "light"}", page,
                     "text/html", "utf-8", null)
             }
         },
@@ -116,6 +126,7 @@ private fun StockChart(vm: ChatViewModel, id: Int, alt: String) {
 
 object StockCharts {
     val cache = LruCache<Int, String>(12)
+    val heights = LruCache<Int, Int>(24)
 }
 
 object WebImages {
