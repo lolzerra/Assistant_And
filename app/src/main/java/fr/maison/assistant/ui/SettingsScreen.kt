@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import fr.maison.assistant.BuildConfig
 import fr.maison.assistant.ChatViewModel
+import fr.maison.assistant.ControlService
 import fr.maison.assistant.NavMode
 import fr.maison.assistant.NotifService
 import fr.maison.assistant.PhoneActions

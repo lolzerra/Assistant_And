@@ -475,16 +475,16 @@ class ControlService : AccessibilityService() {
                 setPadding((18 * dp).toInt(), (14 * dp).toInt(), (18 * dp).toInt(), (10 * dp).toInt())
                 background = GradientDrawable().apply { cornerRadius = 18 * dp; setColor(Color.argb(240, 30, 30, 30)) }
             }
-            box.addView(TextView(this).apply { text = message; setTextColor(Color.WHITE); textSize = 15f })
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+            box.addView(TextView(this@ControlService).apply { text = message; setTextColor(Color.WHITE); textSize = 15f })
+            val row = LinearLayout(this@ControlService).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
             fun answer(ok: Boolean) {
                 runCatching { wm.removeView(box) }
                 confirmView = null
                 pendingConfirm = null
                 if (cont.isActive) cont.resume(ok)
             }
-            row.addView(Button(this).apply { text = "Refuser"; setOnClickListener { answer(false) } })
-            row.addView(Button(this).apply { text = "Autoriser"; setOnClickListener { answer(true) } })
+            row.addView(Button(this@ControlService).apply { text = "Refuser"; setOnClickListener { answer(false) } })
+            row.addView(Button(this@ControlService).apply { text = "Autoriser"; setOnClickListener { answer(true) } })
             box.addView(row)
             wm.addView(box, overlay((320 * dp).toInt(), WindowManager.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, true).apply { y = (90 * dp).toInt() })
