@@ -22,6 +22,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -89,12 +91,15 @@ private fun MemoryDialog(vm: ChatViewModel, onDismiss: () -> Unit) {
     var editing by remember { mutableStateOf<Api.Memory?>(null) }
     var reload by remember { mutableStateOf(0) }
     var proposals by remember { mutableStateOf<List<Api.Proposal>>(emptyList()) }
+    var tab by remember { mutableStateOf(0) }
+    var tips by remember { mutableStateOf<List<Api.ControlTip>?>(null) }
     val context = LocalContext.current
 
     LaunchedEffect(query, reload) {
         delay(250)
         runCatching { vm.api.memory(query.trim()).second }.onSuccess { list = it; error = null }.onFailure { error = it.message }
         runCatching { vm.api.memoryProposals() }.onSuccess { proposals = it }
+        runCatching { vm.api.controlTips() }.onSuccess { tips = it }
     }
     fun act(block: suspend () -> Unit) = scope.launch {
         runCatching { block() }.onSuccess { reload++ }.onFailure { error = it.message }
@@ -105,6 +110,15 @@ private fun MemoryDialog(vm: ChatViewModel, onDismiss: () -> Unit) {
         title = { Text("🧠 Mémoire") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TabRow(selectedTabIndex = tab) {
+                    Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Souvenirs") })
+                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Mémoire de contrôle") })
+                }
+                if (tab == 1) {
+                    ControlTips(tips) { t -> tips = tips?.minus(t); act { vm.api.controlTipDelete(t.id) } }
+                    error?.let { Text("⚠ $it", color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                    return@Column
+                }
                 if (proposals.isNotEmpty()) {
                     Text("À valider (${proposals.size})", fontWeight = FontWeight.SemiBold)
                     Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -183,6 +197,35 @@ private fun MemoryDialog(vm: ChatViewModel, onDismiss: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { editing = null }) { Text("Annuler") } },
         )
+    }
+}
+
+/** Astuces notées par l'assistant pendant le contrôle du téléphone, groupées par appli. */
+@Composable
+private fun ControlTips(tips: List<Api.ControlTip>?, onDelete: (Api.ControlTip) -> Unit) {
+    Text("Ce que l'assistant a appris en pilotant ton téléphone. Il ne reçoit que les astuces de l'appli à l'écran.",
+        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+    when {
+        tips == null -> Text("Chargement…")
+        tips.isEmpty() -> Text("Rien pour l'instant : l'assistant note une astuce quand il découvre comment faire quelque chose dans une appli.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else -> LazyColumn(Modifier.heightIn(max = 460.dp)) {
+            tips.groupBy { it.app }.forEach { (app, list) ->
+                item(key = "app-$app") {
+                    Text(app, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                }
+                items(list, key = { it.id }) { t ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(t.tip, fontSize = 14.sp)
+                            Text(DateUtils.getRelativeTimeSpanString(t.created).toString(), fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { onDelete(t) }) { Icon(Icons.Default.Close, "Oublier") }
+                    }
+                }
+            }
+        }
     }
 }
 
