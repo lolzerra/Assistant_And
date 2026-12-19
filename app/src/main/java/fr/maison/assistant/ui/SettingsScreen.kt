@@ -284,6 +284,16 @@ private fun PermissionsTab() {
     }
     Hint("Accessibilité → Applis installées → « Assistant : contrôle du téléphone ». Si c'est grisé : fiche de l'appli → ⋮ → " +
         "« Autoriser les paramètres restreints », puis réessaie.")
+    PermissionRow("Relance après mise à jour", "le contrôle se remet seul après chaque mise à jour",
+        fr.maison.assistant.ControlRestore.canRestore(context)) {
+        val cmd = "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
+        context.getSystemService(android.content.ClipboardManager::class.java)
+            .setPrimaryClip(android.content.ClipData.newPlainText("adb", cmd))
+        android.widget.Toast.makeText(context, "Commande copiée", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    Hint("Une seule fois, depuis un ordinateur avec le débogage USB activé : « adb shell pm grant fr.maison.assistant " +
+        "android.permission.WRITE_SECURE_SETTINGS ». « Autoriser » copie la commande. Sans ça, une notification te prévient " +
+        "après une mise à jour qui a coupé le contrôle.")
     PermissionRow("Ne pas déranger", "l'activer ou le couper", nm.isNotificationPolicyAccessGranted) {
         open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
     }

@@ -89,6 +89,7 @@ class ControlService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        ControlRestore.markWanted(this)
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
