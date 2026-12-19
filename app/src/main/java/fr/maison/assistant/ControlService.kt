@@ -189,7 +189,13 @@ class ControlService : AccessibilityService() {
             "cliquer", "appui_long" -> {
                 val long = action == "appui_long"
                 val el = args.optString("element").takeIf { it.isNotBlank() }?.let { id -> elements.find { it.id == id } }
-                val p = target(args) ?: cursor ?: return error("indique un element (e3…) ou des coordonnées x et y")
+                var p = target(args) ?: cursor ?: return error("indique un element (e3…) ou des coordonnées x et y")
+                // Texte non cliquable dans une ligne de liste (nom d'un contact…) : on appuie au milieu de la ligne.
+                // Snapchat donne au nom des limites fausses, posées sur la photo de profil : viser le nom ouvrait le profil.
+                if (el != null && !el.clickable) rowFor(el)?.let { row ->
+                    Journal.log("contrôle : « ${el.label.take(30)} » n'est pas cliquable, appui au milieu de sa ligne")
+                    p = row
+                }
                 moveCursor(p.first, p.second)
                 val label = (el ?: elementAt(p.first, p.second))?.label.orEmpty()
                 if (sensitive(label)) {
@@ -287,6 +293,22 @@ class ControlService : AccessibilityService() {
         }
         if (args.has("x") && args.has("y")) return args.optDouble("x").toFloat() * scale to args.optDouble("y").toFloat() * scale
         return null
+    }
+
+    /**
+     * Ligne de liste qui contient un texte : élément large (70 % de l'écran au moins), pas trop haut, qui contient le
+     * centre du texte. Renvoie le milieu de la ligne, sauf s'il tombe sur un autre bouton (on garde alors le texte).
+     */
+    private fun rowFor(el: El): Pair<Float, Float>? {
+        val m = metrics()
+        val cx = el.rect.centerX(); val cy = el.rect.centerY()
+        val row = elements.filter {
+            it !== el && it.rect.width() >= m.widthPixels * 0.7f && it.rect.height() <= m.heightPixels * 0.2f &&
+                it.rect.height() > el.rect.height() && it.rect.contains(cx, cy)
+        }.minByOrNull { it.rect.width() * it.rect.height() } ?: return null
+        val x = row.rect.exactCenterX(); val y = row.rect.exactCenterY()
+        val hit = elements.filter { it !== row && it.clickable && it.rect.contains(x.toInt(), y.toInt()) && it.rect.width() < row.rect.width() }
+        return if (hit.isEmpty()) x to y else null
     }
 
     private fun clickableAncestor(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -450,19 +472,6 @@ class ControlService : AccessibilityService() {
             for (i in 0 until n.childCount) n.getChild(i)?.let { visit(it, insideAction || taken) }
         }
         roots.forEach { visit(it, false) }
-        // Même nom sur une même ligne (photo de profil « Evan » + ligne de conversation « Evan · Reçu ») : on ne garde que
-        // le plus grand, pour que l'assistant ne puisse viser que la ligne entière, pas la photo.
-        fun key(l: String) = Normalizer.normalize(l.lowercase(), Normalizer.Form.NFD).replace(Regex("[^\\p{L}\\p{N} ]"), "").trim()
-        val dropped = out.filter { small ->
-            val k = key(small.label)
-            small.clickable && k.length >= 2 && out.any { big ->
-                big !== small && big.clickable && big.rect.width() > small.rect.width() * 1.5f &&
-                    key(big.label).contains(k) && big.rect.top <= small.rect.exactCenterY() && big.rect.bottom >= small.rect.exactCenterY()
-            }
-        }.toSet()
-        if (dropped.isNotEmpty()) Journal.log("contrôle : ${dropped.size} doublon(s) retiré(s) : " +
-            dropped.joinToString { "«${it.label.take(30)}» ${it.rect.width()}×${it.rect.height()}" })
-        out.removeAll(dropped)
         // Au plus MAX_ELEMENTS : tous les boutons et champs d'abord, puis les textes simples qui restent.
         var textsLeft = (MAX_ELEMENTS - out.count { it.kind != "texte" }).coerceAtLeast(8)
         return out.filter { it.kind != "texte" || textsLeft-- > 0 }.take(MAX_ELEMENTS)
