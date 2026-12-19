@@ -185,6 +185,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var micJob: kotlinx.coroutines.Job? = null
     /** Passage au clavier pendant la dictée : ce qui a été dit va dans la zone de texte, sans envoi. */
     private var holdDictation = false
+    /** Dictée terminée par le bouton lecture du casque ou de la voiture : elle part, quel que soit le réglage d'envoi. */
+    private var sendNow = false
+    /** Bouton lecture/pause d'un appareil branché : active seulement pendant l'écoute (réglage de la rubrique Navigation). */
+    private val mediaButton = DictationButton(app) {
+        if (recording) {
+            sendNow = true
+            toggleRecording()
+        }
+    }
 
     fun dictationToKeyboard() {
         if (recording || transcribing) holdDictation = true
@@ -209,7 +218,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         speaker.stop()
         recording = true
         holdDictation = false
+        sendNow = false
         recorder.arm()
+        if (prefs.mediaButtonEndsDictation) mediaButton.start()
         val previous = micJob
         val micKey = Any()
         Focus.hold(getApplication(), micKey)  // la musique se met en pause pendant l'écoute
@@ -217,7 +228,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 previous?.join()  // l'enregistrement d'avant rend le micro
                 val wav = recorder.record()
-                if (micJob === coroutineContext[kotlinx.coroutines.Job]) recording = false
+                if (micJob === coroutineContext[kotlinx.coroutines.Job]) {
+                    recording = false
+                    mediaButton.stop()  // le bouton revient tout de suite au lecteur de musique
+                }
                 if (!recorder.heardSpeech) {
                     notice = "Je n'ai rien entendu"
                     return@launch
@@ -226,18 +240,26 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val text = api.transcribe(wav).trim()
                 if (text.isNotEmpty()) {
                     input = listOf(input.trim(), text).filter { it.isNotEmpty() }.joinToString(" ")
-                    if ((prefs.sendAfterDictation || alwaysSendDictation) && !holdDictation) send(fromVoice = true)
+                    if ((prefs.sendAfterDictation || alwaysSendDictation || sendNow) && !holdDictation) send(fromVoice = true)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 notice = "Dictée annulée"
             } catch (e: Exception) {
                 notice = "Dictée impossible : ${e.message}"
             } finally {
-                if (micJob === coroutineContext[kotlinx.coroutines.Job]) recording = false
+                if (micJob === coroutineContext[kotlinx.coroutines.Job]) {
+                    recording = false
+                    mediaButton.stop()
+                }
                 transcribing = false
                 Focus.release(getApplication(), micKey)
             }
         }
+    }
+
+    override fun onCleared() {
+        mediaButton.stop()
+        super.onCleared()
     }
 
     // ---------- Envoi ----------

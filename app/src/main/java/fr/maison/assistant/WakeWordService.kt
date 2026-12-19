@@ -190,9 +190,32 @@ class WakeWordService : Service() {
                 android.service.voice.VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
         }.isSuccess
         if (!shown) {
-            Journal.log("mot d'éveil : impossible d'ouvrir l'assistant (Assistant n'est pas l'assistant par défaut ?)")
-            notify("« Ho Filipe » entendu : touche pour ouvrir l'assistant")
+            Journal.log("mot d'éveil : session d'assistant impossible, ouverture directe du panneau")
+            openDirectly()
+            return
         }
+        // Android peut accepter la demande sans rien ouvrir (session refusée, téléphone qui traîne) : si le panneau
+        // n'est toujours pas à l'écran, on l'ouvre nous-mêmes (sans capture d'écran), pour que le micro apparaisse.
+        val asked = SystemClock.elapsedRealtime()
+        handler.postDelayed({
+            // Déjà apparu (même refermé depuis) : rien à faire. Écran éteint : rien à montrer.
+            if (WakeWord.windowStartedAt < asked && getSystemService(android.os.PowerManager::class.java).isInteractive) {
+                Journal.log("mot d'éveil : panneau toujours absent après la session, ouverture directe")
+                openDirectly()
+            }
+        }, OPEN_CHECK_MS)
+    }
+
+    /**
+     * Ouvre le panneau (micro du panneau épuré ou panneau complet, selon les réglages) par-dessus l'appli en cours.
+     * Permis en arrière-plan parce que le service d'assistant de l'appli est lié par Android.
+     */
+    private fun openDirectly() {
+        val ok = runCatching {
+            startActivity(Intent(this, AssistActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        }.onFailure { Journal.log("mot d'éveil : ouverture directe refusée ($it)") }.isSuccess
+        if (!ok) notify("« Ho Filipe » entendu : touche pour ouvrir l'assistant")
     }
 
     private fun notification(text: String): Notification {
@@ -228,6 +251,8 @@ class WakeWordService : Service() {
         private const val NOTIF_ID = 4242
         private const val BEFORE_CHUNKS = 30  // 3 s
         private const val AFTER_CHUNKS = 15   // 1,5 s
+        /** Délai laissé à la session d'assistant pour ouvrir le panneau avant de l'ouvrir nous-mêmes. */
+        private const val OPEN_CHECK_MS = 2500L
         // Premier étage : seuls ces mots existent pour Vosk ; tout le reste devient [unk].
         private const val GRAMMAR = "[\"oh philippe\", \"philippe\", \"[unk]\"]"
         // Second étage : la retranscription libre doit contenir le prénom (orthographes possibles).

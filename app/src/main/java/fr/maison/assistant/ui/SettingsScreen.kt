@@ -192,6 +192,7 @@ private fun NavigationTab(vm: ChatViewModel) {
     val scope = rememberCoroutineScope()
     var navWake by remember { mutableStateOf(p.navWakeWord) }
     var autoMic by remember { mutableStateOf(p.navAutoMic) }
+    var mediaButton by remember { mutableStateOf(p.mediaButtonEndsDictation) }
     var compact by remember { mutableStateOf(p.compactPanel) }
     var bubbleTheme by remember { mutableStateOf(p.bubbleTheme) }
     var app by remember { mutableStateOf(p.navApp) }
@@ -216,6 +217,11 @@ private fun NavigationTab(vm: ChatViewModel) {
     }
     Toggle("Micro rallumé après la réponse", "Pour enchaîner sans toucher l'écran, quand tu as parlé.", autoMic) {
         autoMic = it; p.navAutoMic = it
+    }
+    Toggle("Bouton lecture du casque ou de la voiture : terminer la dictée",
+        "Pendant l'écoute, un appui sur lecture/pause coupe le micro et envoie (utile quand le bruit empêche de repérer la fin de phrase). Le reste du temps, le bouton pilote la musique.",
+        mediaButton) {
+        mediaButton = it; p.mediaButtonEndsDictation = it
     }
 
     Section("Panneau épuré")

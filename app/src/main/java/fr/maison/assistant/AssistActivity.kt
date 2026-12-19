@@ -86,10 +86,17 @@ class AssistActivity : ComponentActivity() {
                 )
             }
         }
-        // « Ho Filipe » entendu pendant que la fenêtre est ouverte : on écoute (sauf si c'est déjà le cas).
+        // « Ho Filipe » entendu pendant que la fenêtre est ouverte : le micro du panneau épuré ressort du bord avec
+        // son jaillissement de particules (on voit que le mot a été entendu), puis on écoute (sauf si c'est déjà le cas).
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                WakeWord.heard.collect { if (!vm.recording && !locked) toggleMic() }
+                WakeWord.heard.collect {
+                    if (locked) return@collect
+                    Journal.log("mot d'éveil : fenêtre déjà ouverte (${if (compact) "micro" else "panneau"})")
+                    applyWindow()  // le mode navigation a pu changer depuis l'ouverture
+                    appear++
+                    if (!vm.recording) toggleMic()
+                }
             }
         }
         if (savedInstanceState == null) {
@@ -230,6 +237,7 @@ class AssistActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         WakeWord.windowVisible = true
+        WakeWord.windowStartedAt = android.os.SystemClock.elapsedRealtime()
     }
 
     override fun onStop() {

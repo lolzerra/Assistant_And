@@ -31,6 +31,8 @@ object WakeWord {
     /** Mot entendu alors que la fenêtre de l'assistant est déjà ouverte : elle lance l'écoute. */
     val heard = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     @Volatile var windowVisible = false
+    /** Dernière apparition de la fenêtre de l'assistant (SystemClock.elapsedRealtime). */
+    @Volatile var windowStartedAt = 0L
     /** L'appli plein écran est au premier plan (le micro n'enregistre pas en arrière-plan). */
     @Volatile var appVisible = false
 
