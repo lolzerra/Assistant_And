@@ -345,6 +345,10 @@ class ControlService : AccessibilityService() {
         val m = metrics()
         scale = if (shot != null) m.widthPixels.toFloat() / shot.width else 1f
         elements = collect()
+        Journal.log("contrôle : écran ${rootInActiveWindow?.packageName} : " + elements.joinToString(" | ") { e ->
+            "${e.id} ${e.kind} «${e.label.take(30)}» ${e.rect.centerX()},${e.rect.centerY()} ${e.rect.width()}×${e.rect.height()} " +
+                (e.node?.className?.toString()?.substringAfterLast('.') ?: "")
+        }.take(3500))
         val app = rootInActiveWindow?.packageName?.toString().orEmpty()
         val text = buildString {
             if (prefix.isNotBlank()) append(prefix).append("\n")
@@ -445,6 +449,19 @@ class ControlService : AccessibilityService() {
             for (i in 0 until n.childCount) n.getChild(i)?.let { visit(it, insideAction || taken) }
         }
         roots.forEach { visit(it, false) }
+        // Même nom sur une même ligne (photo de profil « Evan » + ligne de conversation « Evan · Reçu ») : on ne garde que
+        // le plus grand, pour que l'assistant ne puisse viser que la ligne entière, pas la photo.
+        fun key(l: String) = Normalizer.normalize(l.lowercase(), Normalizer.Form.NFD).replace(Regex("[^\\p{L}\\p{N} ]"), "").trim()
+        val dropped = out.filter { small ->
+            val k = key(small.label)
+            small.clickable && k.length >= 2 && out.any { big ->
+                big !== small && big.clickable && big.rect.width() > small.rect.width() * 1.5f &&
+                    key(big.label).contains(k) && big.rect.top <= small.rect.exactCenterY() && big.rect.bottom >= small.rect.exactCenterY()
+            }
+        }.toSet()
+        if (dropped.isNotEmpty()) Journal.log("contrôle : ${dropped.size} doublon(s) retiré(s) : " +
+            dropped.joinToString { "«${it.label.take(30)}» ${it.rect.width()}×${it.rect.height()}" })
+        out.removeAll(dropped)
         // Au plus MAX_ELEMENTS : tous les boutons et champs d'abord, puis les textes simples qui restent.
         var textsLeft = (MAX_ELEMENTS - out.count { it.kind != "texte" }).coerceAtLeast(8)
         return out.filter { it.kind != "texte" || textsLeft-- > 0 }.take(MAX_ELEMENTS)
