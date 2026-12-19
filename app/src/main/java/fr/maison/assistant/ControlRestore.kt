@@ -23,7 +23,8 @@ import androidx.core.app.NotificationManagerCompat
 object ControlRestore {
     private const val CHANNEL = "controle"
     private const val NOTIF_ID = 4201
-    private const val PREF = "control_wanted"  // le service a déjà tourné : l'utilisateur veut le contrôle
+    private const val PREF = "control_wanted"
+    @Volatile private var lastRestore = -60_000L  // le service a déjà tourné : l'utilisateur veut le contrôle
 
     fun component(context: Context) = ComponentName(context, ControlService::class.java)
 
@@ -43,16 +44,27 @@ object ControlRestore {
         NotificationManagerCompat.from(context).cancel(NOTIF_ID)
     }
 
-    /** Juste après une mise à jour : relance le service s'il était voulu et ne tourne plus. */
-    fun afterUpdate(context: Context) {
+    /**
+     * Relance le service s'il devrait tourner et ne tourne pas : coché dans les réglages d'Android mais arrêté (« Ce
+     * service ne fonctionne pas »), ou décoché par une mise à jour alors qu'il tournait avant ([afterUpdate]).
+     */
+    fun check(context: Context, afterUpdate: Boolean = false) {
         val app = context.applicationContext
-        if (!app.getSharedPreferences("controle", Context.MODE_PRIVATE).getBoolean(PREF, false)) return
         // Laisse quelques secondes à Android pour relier le service de lui-même.
         Handler(Looper.getMainLooper()).postDelayed({
             if (ControlService.enabled()) return@postDelayed
+            val listed = enabledList(app).any { isOurs(app, it) }
+            val wanted = app.getSharedPreferences("controle", Context.MODE_PRIVATE).getBoolean(PREF, false)
+            if (!listed && !(afterUpdate && wanted)) return@postDelayed
+            Journal.log("contrôle : service arrêté (coché : $listed, permission de relance : ${canRestore(app)})")
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastRestore < 15_000) return@postDelayed  // déjà relancé (démarrage + mise à jour)
+            lastRestore = now
             if (canRestore(app)) restore(app) else notifyOff(app)
         }, 4000)
     }
+
+    fun afterUpdate(context: Context) = check(context, afterUpdate = true)
 
     /** Retire puis remet le service dans la liste d'Android : il redémarre. */
     fun restore(context: Context): Boolean = runCatching {
