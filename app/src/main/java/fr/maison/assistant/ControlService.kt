@@ -266,6 +266,15 @@ class ControlService : AccessibilityService() {
                 }
                 "⌨ Texte écrit"
             }
+            "ouvrir" -> {
+                // Ouvre une appli directement (sans passer par les icônes de l'écran d'accueil).
+                val name = args.optString("appli").trim()
+                if (name.isEmpty()) return error("indique le nom de l'appli dans appli")
+                val r = PhoneActions.openApp(this, name)
+                Journal.log("contrôle : ouvrir « $name » : $r")
+                if (r.startsWith("⚠")) return error(r.removePrefix("⚠").trim())
+                r
+            }
             "touche" -> {
                 val key = args.optString("touche")
                 val g = when (key) {

@@ -102,7 +102,7 @@ object PhoneActions {
         return "⏱ Minuteur de $label lancé ✓"
     }
 
-    private fun openApp(context: Context, name: String): String {
+    fun openApp(context: Context, name: String): String {
         val wanted = plain(name)
         if (listOf("photo", "camera", "appareil").any { it in wanted }) {
             start(context, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))

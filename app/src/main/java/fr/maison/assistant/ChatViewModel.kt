@@ -563,7 +563,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             "regarder" -> "regarde l'écran"; "pointer" -> "déplace le curseur"; "cliquer" -> "clic"
             "appui_long" -> "appui long"; "defiler" -> "défile vers le ${tool.optString("direction", "bas")}"
             "glisser" -> "glisse"; "ecrire" -> "écrit"; "touche" -> "touche ${tool.optString("touche")}"
-            "terminer" -> "fin"; "retenir" -> "retient une astuce"
+            "terminer" -> "fin"; "retenir" -> "retient une astuce"; "ouvrir" -> "ouvre ${tool.optString("appli")}"
             else -> tool.optJSONArray("actions")?.let { "${it.length()} actions d'affilée" } ?: tool.optString("action")
         }
         "telephone_galerie" -> "🖼 Galerie"
