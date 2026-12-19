@@ -118,6 +118,7 @@ class ControlService : AccessibilityService() {
 
     private suspend fun handle(args: JSONObject): Result {
         val action = args.optString("action", "regarder")
+        Journal.log("contrôle : $action ${args.optString("element")}${if (args.has("x")) " x=${args.optInt("x")} y=${args.optInt("y")}" else ""}")
         if (action == "terminer") {
             hide()
             return Result("Contrôle terminé : curseur masqué.", "🖱 Contrôle terminé")
@@ -149,9 +150,19 @@ class ControlService : AccessibilityService() {
                         "✋ Appui sur « ${label.take(30)} » refusé")
                 }
                 delay(150)
-                val done = if (!long && el?.node != null && el.clickable && el.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) true
-                else tap(p.first, p.second, if (long) 650 else 60)
-                if (!done) return error("le geste n'a pas pu être fait")
+                ownWindowAt(p.first, p.second)?.let { Journal.log("contrôle : une fenêtre de l'assistant est sous le clic ($it)") }
+                // Appui au doigt à la position du curseur (comme une vraie souris) ; si Android refuse le geste,
+                // action « clic » de l'élément (ou de son parent cliquable : une ligne de liste, une carte…).
+                var how = "geste"
+                var done = tap(p.first, p.second, if (long) 650 else 50)
+                if (!done) {
+                    val node = el?.node?.let { clickableAncestor(it) } ?: elementAt(p.first, p.second)?.node?.let { clickableAncestor(it) }
+                    how = "action d'accessibilité"
+                    done = node?.performAction(if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK) == true
+                }
+                Journal.log("contrôle : ${if (long) "appui long" else "clic"} à ${p.first.toInt()},${p.second.toInt()} " +
+                    "« ${label.take(40)} » par $how : ${if (done) "ok" else "échec"}")
+                if (!done) return error("le clic n'a pas pu être fait")
                 (if (long) "🖱 Appui long" else "🖱 Clic") + if (label.isNotBlank()) " sur « ${label.take(30)} »" else ""
             }
             "defiler" -> {
@@ -230,6 +241,25 @@ class ControlService : AccessibilityService() {
         return null
     }
 
+    private fun clickableAncestor(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var cur: AccessibilityNodeInfo? = n
+        var depth = 0
+        while (cur != null && depth < 8) {
+            if (cur.isClickable || cur.isLongClickable) return cur
+            cur = cur.parent
+            depth++
+        }
+        return null
+    }
+
+    /** Fenêtre de l'assistant (panneau, bulle) sous un point : elle intercepterait le clic. */
+    private fun ownWindowAt(x: Float, y: Float): String? = runCatching {
+        windows.firstOrNull { w ->
+            w.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && w.root?.packageName?.toString() == packageName &&
+                Rect().also { w.getBoundsInScreen(it) }.contains(x.toInt(), y.toInt())
+        }?.let { "type ${it.type}, ${it.title}" }
+    }.getOrNull()
+
     private fun elementAt(x: Float, y: Float): El? =
         elements.filter { it.rect.contains(x.toInt(), y.toInt()) }.minByOrNull { it.rect.width() * it.rect.height() }
 
@@ -244,8 +274,12 @@ class ControlService : AccessibilityService() {
         val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build()
         val ok = dispatchGesture(g, object : GestureResultCallback() {
             override fun onCompleted(d: GestureDescription?) { if (cont.isActive) cont.resume(true) }
-            override fun onCancelled(d: GestureDescription?) { if (cont.isActive) cont.resume(false) }
+            override fun onCancelled(d: GestureDescription?) {
+                Journal.log("contrôle : geste annulé par Android")
+                if (cont.isActive) cont.resume(false)
+            }
         }, null)
+        if (!ok) Journal.log("contrôle : geste refusé par Android (dispatchGesture)")
         if (!ok && cont.isActive) cont.resume(false)
     }
 

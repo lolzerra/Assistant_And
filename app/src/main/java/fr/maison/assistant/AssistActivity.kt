@@ -91,7 +91,7 @@ class AssistActivity : ComponentActivity() {
         // Contrôle du téléphone : le panneau se range pour laisser voir (et capturer) l'appli contrôlée ; la bulle reste.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                ControlService.active.collect { if (it && !compact) moveTaskToBack(true) }
+                ControlService.active.collect { on -> controlWindow(on) }
             }
         }
         lifecycleScope.launch {
@@ -167,6 +167,28 @@ class AssistActivity : ComponentActivity() {
             a.y = 0
         }
         window.attributes = a
+    }
+
+    /**
+     * Contrôle du téléphone : la fenêtre de l'assistant ne doit plus recevoir les appuis (sinon les clics de Fillipe
+     * tombent sur elle, même là où elle est transparente). Le panneau devient invisible ; la bulle reste visible.
+     * (Lancée comme « activité d'assistant » par Android, elle ne peut pas passer en arrière-plan.)
+     */
+    private fun controlWindow(on: Boolean) {
+        Journal.log("contrôle : fenêtre de l'assistant ${if (on) "transparente aux appuis" else "rétablie"} (${if (compact) "bulle" else "panneau"})")
+        val a = window.attributes
+        if (on) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            if (!compact) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                a.alpha = 0f
+            }
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            a.alpha = 1f
+        }
+        window.attributes = a
+        if (!on) applyWindow()
     }
 
     private fun placeWindow(gravity: Int, x: Int, y: Int) {
