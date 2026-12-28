@@ -415,7 +415,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             } else if (a.name == "telephone_capture_ecran") {
                                 // Capture faite par Android à l'appui long : l'écran sous l'assistant.
                                 val shot = ScreenCapture.file.value
-                                if (shot == null || !shot.exists()) {
+                                val viaControle = if ((shot == null || !shot.exists()) && ControlService.enabled())
+                                    // Pas de capture d'Android (assistant ouvert autrement, option désactivée…) : on regarde
+                                    // l'écran avec le contrôle du téléphone, le panneau de l'assistant rangé le temps de la capture.
+                                    ControlService.run(org.json.JSONObject().put("action", "regarder")).image
+                                else null
+                                if (viaControle != null) runCatching {
+                                    Journal.log("capture d'écran par le contrôle du téléphone")
+                                    "CAPTURE:${api.uploadImage("ecran.jpg", viaControle)}" to "📸 Écran regardé"
+                                }.getOrElse { "Erreur : envoi de la capture impossible (${it.message})." to "⚠ Capture non envoyée" }
+                                else if (shot == null || !shot.exists()) {
                                     "Erreur : pas de capture d'écran disponible. L'assistant doit être ouvert par appui long depuis " +
                                         "l'écran à regarder, avec « Utiliser une capture d'écran » activé dans les réglages de l'assistant " +
                                         "d'Android. Explique-le brièvement à l'utilisateur." to "⚠ Pas de capture d'écran"
