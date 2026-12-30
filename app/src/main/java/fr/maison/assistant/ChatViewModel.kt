@@ -32,6 +32,8 @@ data class Msg(
     val phases: List<String> = emptyList(),  // avant le premier mot : outils, consigne, conversation… dans l'ordre
     val reading: String? = null,  // « 18 400 / 42 750 tokens lus » (llama.cpp) pendant l'étape en cours
     val started: Long = 0L,      // SystemClock.elapsedRealtime() à l'envoi, pour le compteur de secondes
+    val preview: ImageBitmap? = null,  // image en cours de création (creer_image) : elle se précise à chaque étape
+    val previewNote: String? = null,   // « étape 3/8 », « Préparation du modèle d'image… »
 )
 
 /** Pièce jointe en attente : une image préparée (bytes), ou une vidéo lue directement depuis le téléphone (video). */
@@ -423,8 +425,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val steps = mutableListOf<String>()
                 val actions = mutableListOf<PhoneAction>()
+                var preview: ImageBitmap? = null
+                var previewNote: String? = null
                 api.send(prefs.conversation, body).collect { ev ->
                     when {
+                        ev.has("image_preview") -> ev.getJSONObject("image_preview").let { p ->
+                            p.optString("status").takeIf { it.isNotEmpty() }?.let { previewNote = it }
+                            p.optString("data").substringAfter("base64,", "").takeIf { it.isNotEmpty() }?.let { b64 ->
+                                runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull()
+                                    ?.let { fr.maison.assistant.ui.WebImages.decode(it) }?.let { preview = it }
+                                previewNote = "étape ${p.optInt("step")}/${p.optInt("steps")}"
+                            }
+                        }
                         ev.has("content") -> { reply += ev.getString("content"); voice?.feed(reply) }
                         ev.has("content_reset") -> { reply = ev.getString("content_reset"); voice?.feed(reply) }
                         ev.has("phase") -> {
@@ -506,7 +518,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     val stats = if (ev.optBoolean("done")) {
                         "${ev.optDouble("seconds", 0.0)} s · ${ev.optInt("tokens")} tokens · ${ev.optDouble("tok_s", 0.0)} tok/s"
                     } else messages[index].stats
-                    messages[index] = messages[index].copy(text = reply, steps = steps.toList(), stats = stats,
+                    messages[index] = messages[index].copy(text = reply, steps = steps.toList(), stats = stats, preview = preview, previewNote = previewNote,
                         pending = !ev.optBoolean("done"), actions = actions.toList(), phases = shownPhases(), reading = reading())
                 }
                 voice?.finish(reply)
@@ -581,6 +593,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         "web_search" -> "🔎 Recherche : ${tool.optString("query")}"
         "image_search" -> "🖼️ Images : ${tool.optString("query")}"
         "courbe_bourse" -> "📈 Graphique : ${tool.optString("symboles")}"
+        "creer_image" -> "🎨 Image : ${tool.optString("titre")}"
         "schema" -> "🧩 Schéma : ${tool.optString("titre").ifBlank { tool.optString("type") }}"
         "fetch_page" -> "📄 Page lue : " + (runCatching { java.net.URI(tool.optString("url")).host?.removePrefix("www.") }.getOrNull() ?: "page web")
         "ha_appareils" -> "🏠 Appareils" + tool.optString("recherche").let { if (it.isBlank()) "" else " : $it" }
