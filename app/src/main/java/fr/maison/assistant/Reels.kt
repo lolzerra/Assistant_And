@@ -16,9 +16,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Réels Instagram partagés à Fillipe. Instagram ne donne que le lien aux autres applis : Fillipe regarde donc le réel
- * à l'écran avec le contrôle du téléphone (images, auteur, légende ; pas le son). Un réel téléchargé puis partagé
- * depuis la galerie arrive en entier, avec les paroles transcrites. La réponse arrive en notification.
+ * Réels Instagram partagés à Fillipe : le site récupère la vidéo à partir du lien, l'utilisateur continue ce qu'il fait
+ * et la réponse arrive en notification. Pour un réel privé, il reste la vidéo partagée depuis la galerie, ou « à l'écran » :
+ * Fillipe le regarde avec le contrôle du téléphone (images, auteur, légende ; pas le son).
  */
 object Reels {
     const val INSTAGRAM = "com.instagram.android"
@@ -33,6 +33,12 @@ object Reels {
     fun link(text: String): String = Regex("""https?://\S+""").find(text)?.value?.let { if (isInstagram(it)) it.substringBefore('?') else it }.orEmpty()
 
     private fun toast(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+
+    /** Réel public, par son lien. */
+    fun link(context: Context, link: String, caption: String) = launch(context) { api, _ ->
+        toast(context, "✓ Envoyé à Fillipe")
+        api.reelLink(link) to message(caption, link)
+    }
 
     /** Réel à l'écran : à appeler juste avant de fermer la fenêtre de partage, Instagram revient alors dessous. */
     fun watch(context: Context, link: String, caption: String, seconds: Int) = launch(context) { api, _ ->

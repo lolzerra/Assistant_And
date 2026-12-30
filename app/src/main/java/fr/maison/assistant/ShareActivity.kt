@@ -53,8 +53,6 @@ class ShareActivity : ComponentActivity() {
             !prefs.loggedIn -> "Connecte-toi d'abord dans l'appli Assistant."
             video != null -> null
             !Reels.isInstagram(link) -> "Fillipe attend un réel Instagram ou une vidéo."
-            !ControlService.enabled() -> "Instagram ne donne que le lien, pas la vidéo. Active le contrôle du téléphone " +
-                "(⚙ Réglages → Autorisations), ou télécharge le réel puis partage-le depuis la galerie."
             else -> null
         }
         Journal.log("partage reçu : ${if (video != null) "vidéo" else if (link.isNotEmpty()) "lien" else "autre"}${problem?.let { " → refusé" }.orEmpty()}")
@@ -63,13 +61,16 @@ class ShareActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 var caption by rememberSaveable { mutableStateOf("") }
                 var seconds by remember { mutableStateOf(prefs.reelSeconds) }
+                var onScreen by remember { mutableStateOf(false) }  // réel privé : regardé sur l'écran
                 var working by remember { mutableStateOf(false) }
                 var error by remember { mutableStateOf(problem) }
                 fun send() {
                     if (video == null) {
-                        prefs.reelSeconds = seconds
-                        Reels.watch(applicationContext, link, caption, seconds)
-                        finish()  // Instagram revient dessous, le réel reprend
+                        if (onScreen) {
+                            prefs.reelSeconds = seconds
+                            Reels.watch(applicationContext, link, caption, seconds)
+                        } else Reels.link(applicationContext, link, caption)
+                        finish()  // Instagram revient dessous
                         return
                     }
                     working = true
@@ -94,7 +95,9 @@ class ShareActivity : ComponentActivity() {
                             if (problem == null) {
                                 OutlinedTextField(caption, { caption = it.take(2000) }, Modifier.fillMaxWidth(), maxLines = 4,
                                     label = { Text("Ajouter un mot (facultatif)") })
-                                if (video == null) {
+                                if (video == null && ControlService.enabled()) FilterChip(selected = onScreen, onClick = { onScreen = !onScreen },
+                                    label = { Text("Compte privé : regarder sur mon écran") })
+                                if (video == null && onScreen) {
                                     Text("Il regarde le réel sur ton écran, sans le son. Laisse-le affiché :",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

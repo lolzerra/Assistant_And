@@ -239,6 +239,10 @@ class Api(private val prefs: Prefs) {
     suspend fun instagram(): Int =
         JSONObject(call(request("/api/app/instagram?model=" + URLEncoder.encode(prefs.model, "UTF-8")).get().build())).getInt("id")
 
+    /** Réel public : le site récupère la vidéo à partir du lien. */
+    suspend fun reelLink(url: String): JSONArray =
+        JSONObject(call(request("/api/app/instagram/lien").post(JSONObject().put("url", url).toString().toRequestBody(json)).build())).getJSONArray("ids")
+
     /** Réel : fichier vidéo, ou zip de captures d'écran (frames). Renvoie les pièces jointes à passer au message. */
     suspend fun reel(file: java.io.File, frames: Boolean, screenText: String): JSONArray {
         val url = "/api/app/instagram/reel?frames=$frames&ecran=" + URLEncoder.encode(screenText.take(1500), "UTF-8")
