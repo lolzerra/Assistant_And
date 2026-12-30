@@ -6,6 +6,11 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.LruCache
 import android.widget.Toast
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,6 +42,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -55,12 +61,12 @@ private val covers = LruCache<Int, ImageBitmap>(12)
 
 /** Réel partagé, comme dans une conversation Instagram : auteur, grande miniature (un appui ouvre le réel), puis le petit mot. */
 @Composable
-internal fun ReelCard(vm: ChatViewModel, m: Msg, video: Int) {
+internal fun ReelCard(vm: ChatViewModel, m: Msg, video: Int?) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val (caption, link) = Reels.parse(m.text)
-    val cover by produceState(covers.get(video), video) {
-        if (value == null) value = runCatching {
+    val cover by produceState(video?.let { covers.get(it) }, video) {
+        if (value == null && video != null) value = runCatching {
             val bytes = vm.api.image(video)
             withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
         }.getOrNull()?.also { covers.put(video, it) }
@@ -86,6 +92,53 @@ internal fun ReelCard(vm: ChatViewModel, m: Msg, video: Int) {
         }
         if (caption.isNotEmpty()) Text(caption, color = colors.onPrimary,
             modifier = Modifier.widthIn(max = 320.dp).background(colors.primary, RoundedCornerShape(14.dp)).padding(10.dp))
+    }
+}
+
+/** Réels en route : la carte apparaît tout de suite, puis « Vu », les trois points, et enfin la réponse. */
+@Composable
+internal fun PendingReel(vm: ChatViewModel, p: Reels.Pending) {
+    val saved = p.video != 0 && vm.messages.any { -p.video in it.imageIds }  // déjà dans la conversation rechargée
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!saved) ReelCard(vm, Msg(user = true, text = p.text, author = p.author), if (p.video != 0) -p.video else null)
+        when (p.step) {
+            Reels.Step.SENT -> Seen("Envoyé")
+            Reels.Step.SEEN -> Seen("Vu")
+            Reels.Step.WRITING -> Typing(Modifier.align(Alignment.Start))
+            Reels.Step.FAILED -> Text("⚠ Non envoyé : ${p.error} (appuie pour retirer)", color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
+                modifier = Modifier.widthIn(max = 280.dp).clickable { Reels.pending.remove(p) })
+        }
+    }
+}
+
+/** Réponse à un message écrit dans la conversation Instagram : « Vu », puis les trois points jusqu'au message entier. */
+@Composable
+internal fun InstaWaiting(m: Msg) {
+    Column(Modifier.fillMaxWidth()) {
+        if (m.text.isEmpty()) Seen("Vu", Modifier.align(Alignment.End)) else Typing()
+    }
+}
+
+@Composable
+private fun Seen(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier.padding(end = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+
+/** Trois points qui sautent l'un après l'autre. */
+@Composable
+private fun Typing(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val time by rememberInfiniteTransition(label = "écrit").animateFloat(0f, 1f,
+        infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "points")
+    Row(modifier.background(colors.surfaceVariant, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 13.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        repeat(3) { i ->
+            Box(Modifier.size(7.dp).graphicsLayer {
+                val t = (time - i * 0.16f + 1f) % 1f
+                val jump = if (t < 0.45f) kotlin.math.sin(t / 0.45f * Math.PI.toFloat()) else 0f
+                translationY = -jump * 5.dp.toPx()
+                alpha = 0.45f + 0.55f * jump
+            }.background(colors.onSurface, CircleShape))
+        }
     }
 }
 

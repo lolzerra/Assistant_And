@@ -134,6 +134,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     refreshInstagram()
                     messages.clear()
                     list.forEach { m -> messages.add(Msg(user = m.role == "user", text = m.text, imageIds = m.images, author = m.author)) }
+                    Reels.pending.removeAll { p -> p.done && list.any { -p.video in it.images } }
                     checkModel(list.lastOrNull { it.role == "assistant" && it.model.isNotBlank() }?.model)
                 }
                 .onFailure { prefs.conversation = 0 } // conversation supprimée sur le site : on repart de zéro
@@ -541,6 +542,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 ControlService.finish()  // curseur et bouton « Arrêter » disparaissent avec la fin de la réponse
                 busy = false
                 sending = null
+                if (inInstagram && Reels.pending.any { it.done }) loadConversation()  // réponse à un réel arrivée pendant ce temps
             }
         }
     }

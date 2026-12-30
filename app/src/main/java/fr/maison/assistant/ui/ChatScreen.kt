@@ -112,6 +112,15 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit, hasMicPermission: () -
         }
     }
 
+    // Réel en route : on descend pour voir la carte, « Vu » et les trois points.
+    LaunchedEffect(vm.inInstagram, Reels.pending.size, Reels.pending.lastOrNull()?.step) {
+        if (vm.inInstagram && Reels.pending.isNotEmpty() && follow && !listState.isScrollInProgress) {
+            androidx.compose.runtime.withFrameNanos {}  // la liste contient maintenant la nouvelle carte
+            listState.scrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+            listState.scrollBy(100_000f)
+        }
+    }
+
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.safeDrawingPadding().imePadding()) {
             // En-tête
@@ -130,12 +139,13 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit, hasMicPermission: () -
             // Messages
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), state = listState,
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (vm.messages.isEmpty()) item {
+                if (vm.messages.isEmpty() && !(vm.inInstagram && Reels.pending.isNotEmpty())) item {
                     Text(if (vm.inInstagram) "Dans Instagram, touche Partager sur un réel, puis choisis Fillipe : sa réaction arrive ici."
                         else "Pose une question, dicte avec 🎤, ou joins une photo ou l'écran.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 24.dp))
                 }
                 itemsIndexed(vm.messages) { _, m -> Bubble(vm, m) }
+                if (vm.inInstagram) items(Reels.pending.toList()) { p -> PendingReel(vm, p) }
             }
 
             NavBanner(vm)
@@ -265,8 +275,10 @@ internal fun Bubble(vm: ChatViewModel, m: Msg) {
                     modifier = Modifier.clickable { open = !open }.padding(vertical = 2.dp))
                 if (open) m.steps.forEach { Text(it, color = colors.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(start = 14.dp)) }
             }
-            if (m.text.isEmpty() && m.pending) Waiting(m)
-            RichText(vm, m.text)
+            // Conversation Instagram : comme une messagerie, le message arrive entier.
+            val chatting = vm.inInstagram && m.pending && m.actions.isEmpty()
+            if (chatting) InstaWaiting(m) else if (m.text.isEmpty() && m.pending) Waiting(m)
+            if (!chatting) RichText(vm, m.text)
             m.actions.forEach { PhoneCard(it) }
             m.error?.let { Text("⚠ $it", color = colors.error, fontSize = 13.sp) }
             m.memory?.let { Text(it, color = colors.onSurfaceVariant, fontSize = 12.sp) }

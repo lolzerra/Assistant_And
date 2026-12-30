@@ -1,10 +1,17 @@
 package fr.maison.assistant
 
 import android.content.Context
+import android.os.SystemClock
 import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -24,6 +31,22 @@ object Reels {
     const val INSTAGRAM = "com.instagram.android"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val oneAtATime = Mutex()
+
+    enum class Step { SENT, SEEN, WRITING, FAILED }
+
+    /** Réel en route, affiché tout de suite dans la conversation : envoyé → vu → en train d'écrire. */
+    class Pending(val text: String) {
+        var step by mutableStateOf(Step.SENT)
+        var video by mutableIntStateOf(0)  // pièce jointe de la vidéo, une fois reçue par le site
+        var author by mutableStateOf("")
+        var error by mutableStateOf("")
+        /** Réponse enregistrée : disparaît dès que la conversation est rechargée. */
+        var done = false
+    }
+
+    val pending = mutableStateListOf<Pending>()
+    private const val MIN_TYPING_MS = 1200L  // les réponses sont si rapides que les points ne se verraient pas
+
     /** Change à chaque réponse reçue. */
     val updated = MutableStateFlow(0)
 
@@ -35,13 +58,13 @@ object Reels {
     private fun toast(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
 
     /** Réel public, par son lien. */
-    fun link(context: Context, link: String, caption: String) = launch(context) { api, _ ->
+    fun link(context: Context, link: String, caption: String) = launch(context, message(caption, link)) { api ->
         toast(context, "✓ Envoyé à Fillipe")
-        api.reelLink(link) to message(caption, link)
+        api.reelLink(link)
     }
 
     /** Réel à l'écran : à appeler juste avant de fermer la fenêtre de partage, Instagram revient alors dessous. */
-    fun watch(context: Context, link: String, caption: String, seconds: Int) = launch(context) { api, _ ->
+    fun watch(context: Context, link: String, caption: String, seconds: Int) = launch(context, message(caption, link)) { api ->
         toast(context, "👀 Fillipe regarde $seconds s : laisse le réel à l'écran")
         val (shots, texts) = ControlService.watch(INSTAGRAM, seconds) ?: throw ApiError("contrôle du téléphone non activé")
         Journal.log("réel : ${shots.size} captures en $seconds s")
@@ -54,17 +77,17 @@ object Reels {
                     shots.forEach { (ms, jpg) -> z.putNextEntry(ZipEntry("$ms.jpg")); z.write(jpg); z.closeEntry() }
                 }
             }
-            api.reel(zip, true, texts) to message(caption, link)
+            api.reel(zip, true, texts)
         } finally {
             zip.delete()
         }
     }
 
     /** Vidéo déjà copiée dans le cache (l'autorisation de lecture s'arrête avec la fenêtre de partage). */
-    fun video(context: Context, file: File, caption: String) = launch(context) { api, _ ->
+    fun video(context: Context, file: File, caption: String) = launch(context, message(caption, "")) { api ->
         toast(context, "✓ Vidéo envoyée à Fillipe")
         try {
-            api.reel(file, false, "") to message(caption, "")
+            api.reel(file, false, "")
         } finally {
             file.delete()
         }
@@ -84,24 +107,32 @@ object Reels {
         return (if (link.isEmpty()) lines else lines.dropLast(1)).joinToString("\n").trim() to link
     }
 
-    private fun launch(context: Context, prepare: suspend (Api, Prefs) -> Pair<org.json.JSONArray, String>) {
+    private fun launch(context: Context, text: String, prepare: suspend (Api) -> Api.Reel) {
         val app = context.applicationContext
+        val item = Pending(text).also { pending.add(it) }
         scope.launch {
             val prefs = Prefs(app)
             val api = Api(prefs)
             var cid = 0
             runCatching {
-                val (ids, text) = prepare(api, prefs)
+                val reel = prepare(api)
+                item.author = reel.author
+                item.video = reel.ids.getInt(0)
                 oneAtATime.withLock {
                     cid = api.instagram()
                     prefs.instagram = cid
-                    val body = JSONObject().put("content", text).put("attachments", ids).put("model", prefs.model)
+                    val body = JSONObject().put("content", text).put("attachments", reel.ids).put("model", prefs.model)
                         .put("think_level", if (prefs.think) 2 else 0).put("web", prefs.web).put("label", "Assistant")
                         .put("instructions", prefs.instructions)
                     var reply = ""
+                    var typing = 0L
+                    item.step = Step.SEEN
                     api.send(cid, body).collect { ev ->
                         when {
-                            ev.has("content") -> reply += ev.getString("content")
+                            ev.has("content") -> {
+                                if (typing == 0L) { typing = SystemClock.elapsedRealtime(); item.step = Step.WRITING }
+                                reply += ev.getString("content")
+                            }
                             ev.has("content_reset") -> reply = ev.getString("content_reset")
                             // Rien ne s'exécute sur le téléphone pendant une réaction : un réel ne doit rien pouvoir déclencher.
                             ev.has("phone_query") -> runCatching {
@@ -111,13 +142,18 @@ object Reels {
                             ev.has("error") -> throw ApiError(ev.getString("error"))
                         }
                     }
+                    if (typing > 0) delay((MIN_TYPING_MS - (SystemClock.elapsedRealtime() - typing)).coerceAtLeast(0))
                     reply.trim()
                 }
             }.onSuccess { reply ->
                 Journal.log("réel : réponse reçue (${reply.length} caractères)")
-                AlertReceiver.show(app, cid, "🎬 Fillipe", reply.ifBlank { "J'ai vu ton réel, mais je n'ai rien trouvé à dire." })
+                item.done = true
+                // Conversation déjà sous les yeux : la réponse s'y affiche, pas besoin de notification.
+                if (!(WakeWord.appVisible && prefs.conversation == cid)) AlertReceiver.show(app, cid, "🎬 Fillipe", reply.ifBlank { "J'ai vu ton réel, mais je n'ai rien trouvé à dire." })
             }.onFailure {
                 Journal.log("réel : échec ${it.javaClass.simpleName} ${it.message}")
+                item.error = it.message ?: "Le site n'a pas répondu"
+                item.step = Step.FAILED
                 AlertReceiver.show(app, cid, "🎬 Réel non envoyé", it.message ?: "Le site n'a pas répondu")
             }
             updated.value++

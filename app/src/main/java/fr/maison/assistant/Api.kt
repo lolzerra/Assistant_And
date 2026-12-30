@@ -239,14 +239,18 @@ class Api(private val prefs: Prefs) {
     suspend fun instagram(): Int =
         JSONObject(call(request("/api/app/instagram?model=" + URLEncoder.encode(prefs.model, "UTF-8")).get().build())).getInt("id")
 
+    /** Réel reçu par le site : pièces jointes à passer au message (la vidéo d'abord) et compte qui l'a publié. */
+    data class Reel(val ids: JSONArray, val author: String)
+
+    private fun reelOf(text: String) = JSONObject(text).let { Reel(it.getJSONArray("ids"), it.optString("author")) }
+
     /** Réel public : le site récupère la vidéo à partir du lien. */
-    suspend fun reelLink(url: String): JSONArray =
-        JSONObject(call(request("/api/app/instagram/lien").post(JSONObject().put("url", url).toString().toRequestBody(json)).build())).getJSONArray("ids")
+    suspend fun reelLink(url: String): Reel = reelOf(call(request("/api/app/instagram/lien").post(JSONObject().put("url", url).toString().toRequestBody(json)).build()))
 
     /** Réel : fichier vidéo, ou zip de captures d'écran (frames). Renvoie les pièces jointes à passer au message. */
-    suspend fun reel(file: java.io.File, frames: Boolean, screenText: String): JSONArray {
+    suspend fun reel(file: java.io.File, frames: Boolean, screenText: String): Reel {
         val url = "/api/app/instagram/reel?frames=$frames&ecran=" + URLEncoder.encode(screenText.take(1500), "UTF-8")
-        return JSONObject(call(request(url).post(file.asRequestBody("application/octet-stream".toMediaType())).build())).getJSONArray("ids")
+        return reelOf(call(request(url).post(file.asRequestBody("application/octet-stream".toMediaType())).build()))
     }
 
     /** Résultat d'une action demandée pendant la réponse (le serveur l'attend pour continuer). */
