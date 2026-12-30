@@ -36,7 +36,6 @@ data class Msg(
     val reading: String? = null,  // « 18 400 / 42 750 tokens lus » (llama.cpp) pendant l'étape en cours
     val started: Long = 0L,      // SystemClock.elapsedRealtime() à l'envoi, pour le compteur de secondes
     val gen: ImageGen? = null,  // image en cours de création (creer_image)
-    val ready: List<String> = emptyList(),  // images finies (lignes markdown), pas encore dans le texte
 )
 
 /** Pièce jointe en attente : une image préparée (bytes), ou une vidéo lue directement depuis le téléphone (video). */
@@ -429,7 +428,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val steps = mutableListOf<String>()
                 val actions = mutableListOf<PhoneAction>()
                 var gen: ImageGen? = null
-                val ready = mutableListOf<Pair<String, String>>()  // images finies : chemin, ligne markdown
                 api.send(prefs.conversation, body).collect { ev ->
                     when {
                         ev.has("image_preview") -> ev.getJSONObject("image_preview").let { p ->
@@ -461,10 +459,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         ev.has("tool_done") -> {
                             ev.optJSONObject("tool_done")?.takeIf { it.optString("name") == "creer_image" }?.let {
-                                gen = null
-                                val path = it.optString("image")
-                                val title = it.optString("titre").replace("[", "").replace("]", "")
-                                if (path.isNotEmpty()) ready.add(path to "![$title]($path)")
+                                gen = null  // le site a placé l'image finie dans le texte juste avant
                             }
                             phase("Lecture des résultats", guess = true)
                         }
@@ -537,7 +532,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     val stats = if (ev.optBoolean("done")) {
                         "${ev.optDouble("seconds", 0.0)} s · ${ev.optInt("tokens")} tokens · ${ev.optDouble("tok_s", 0.0)} tok/s"
                     } else messages[index].stats
-                    messages[index] = messages[index].copy(text = reply, steps = steps.toList(), stats = stats, gen = gen, ready = ready.filter { it.first !in reply }.map { it.second },
+                    messages[index] = messages[index].copy(text = reply, steps = steps.toList(), stats = stats, gen = gen,
                         pending = !ev.optBoolean("done"), actions = actions.toList(), phases = shownPhases(), reading = reading())
                 }
                 voice?.finish(reply)
