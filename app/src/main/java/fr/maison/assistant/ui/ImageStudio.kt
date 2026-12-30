@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -74,6 +75,9 @@ fun ImageStudio(vm: ChatViewModel, onDismiss: () -> Unit) {
     val focus = LocalFocusManager.current
     var prompt by rememberSaveable { mutableStateOf("") }
     var format by rememberSaveable { mutableStateOf("carre") }
+    var exact by rememberSaveable { mutableStateOf("") }  // format libre, quand format est vide
+    var size by rememberSaveable { mutableStateOf("normale") }
+    var estimate by remember { mutableStateOf("") }
     var rich by rememberSaveable { mutableStateOf(true) }
     var images by remember { mutableStateOf<List<Api.MyImage>?>(null) }
     var job by remember { mutableStateOf<Api.ImageJob?>(null) }
@@ -82,6 +86,7 @@ fun ImageStudio(vm: ChatViewModel, onDismiss: () -> Unit) {
     var viewing by remember { mutableStateOf<Pair<Api.MyImage, ImageBitmap>?>(null) }
     var deleting by remember { mutableStateOf<Api.MyImage?>(null) }
     val running = job?.running == true
+    val wanted = format.ifEmpty { exact.trim() }
 
     suspend fun refresh(list: Boolean) {
         runCatching { vm.api.images(list) }.onSuccess { (j, l) ->
@@ -100,13 +105,23 @@ fun ImageStudio(vm: ChatViewModel, onDismiss: () -> Unit) {
         else refresh(true)
     }
 
+    LaunchedEffect(wanted, size, running) {
+        if (wanted.isEmpty()) { estimate = ""; return@LaunchedEffect }
+        if (format.isEmpty()) delay(350)
+        estimate = try {
+            val e = vm.api.imageEstimate(wanted, size)
+            "${e.w} × ${e.h} · environ ${duration(e.seconds)}" + (if (e.loading) " (chargement compris)" else "") +
+                if (e.queued && !running) ", après l'image en cours" else ""
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message.orEmpty() }
+    }
+
     fun create() {
-        if (prompt.isBlank() || running || sending) return
+        if (prompt.isBlank() || wanted.isEmpty() || running || sending) return
         focus.clearFocus()
         error = null
         sending = true
         scope.launch {
-            runCatching { vm.api.createImage(prompt.trim(), format, rich) }
+            runCatching { vm.api.createImage(prompt.trim(), wanted, size, rich) }
                 .onSuccess { job = it }.onFailure { error = it.message ?: "Erreur" }
             sending = false
         }
@@ -121,14 +136,22 @@ fun ImageStudio(vm: ChatViewModel, onDismiss: () -> Unit) {
                     IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "Fermer") }
                 }
                 LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 90.dp)) {  // sur certains téléphones, le bas de la fenêtre dépasse de l'écran
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(prompt, { prompt = it.take(1000) }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6,
                                 label = { Text("Décris l'image") }, placeholder = { Text("Un phare dans la tempête, style aquarelle") })
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("carre" to "Carré", "portrait" to "Portrait", "paysage" to "Paysage").forEach { (key, name) ->
-                                    FilterChip(selected = format == key, onClick = { format = key }, label = { Text(name) })
+                                listOf("carre" to "Carré", "portrait" to "Portrait", "paysage" to "Paysage", "" to "Autre").forEach { (key, name) ->
+                                    FilterChip(selected = format == key, onClick = { format = key }, label = { Text(name, maxLines = 1) })
+                                }
+                            }
+                            if (format.isEmpty()) OutlinedTextField(exact, { exact = it.take(20) }, Modifier.fillMaxWidth(), singleLine = true,
+                                label = { Text("Format exact") }, placeholder = { Text("16:9 ou 1920x1080") })
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("petite" to "Petite", "normale" to "Normale", "grande" to "Grande").forEach { (key, name) ->
+                                    FilterChip(selected = size == key, onClick = { size = key }, label = { Text(name) })
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -139,7 +162,8 @@ fun ImageStudio(vm: ChatViewModel, onDismiss: () -> Unit) {
                                 }
                                 Switch(rich, { rich = it })
                             }
-                            Button(onClick = ::create, enabled = prompt.isNotBlank() && !running && !sending, modifier = Modifier.fillMaxWidth()) {
+                            if (estimate.isNotEmpty()) Text(estimate, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Button(onClick = ::create, enabled = prompt.isNotBlank() && wanted.isNotEmpty() && !running && !sending, modifier = Modifier.fillMaxWidth()) {
                                 Text(if (running) "Création en cours…" else "Créer l'image")
                             }
                             error?.let { Text("⚠ $it", color = MaterialTheme.colorScheme.error, fontSize = 14.sp) }
@@ -152,7 +176,8 @@ fun ImageStudio(vm: ChatViewModel, onDismiss: () -> Unit) {
                                     j.preview?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
                                 }
                                 ImageProgress(ImageGen(
-                                    note = j.status + if (preview != null && j.step > 0) " étape ${j.step}/${j.steps}" else "",
+                                    note = j.status + (if (preview != null && j.step > 0) " étape ${j.step}/${j.steps}" else "") +
+                                        (if (j.left > 4) " · encore ${duration(j.left)} environ" else ""),
                                     ratio = j.ratio, preview = preview,
                                     progress = if (j.step > 0) j.step.toFloat() / j.steps else null))
                                 TextButton(onClick = { scope.launch { runCatching { vm.api.stopImage() }; refresh(true) } }) { Text("Arrêter") }
@@ -165,7 +190,10 @@ fun ImageStudio(vm: ChatViewModel, onDismiss: () -> Unit) {
                     }
                     items(images.orEmpty(), key = { it.id }) { img ->
                         Thumb(vm, img, onOpen = { viewing = img to it },
-                            onReuse = { prompt = img.prompt; format = img.format; rich = img.rich }, onDelete = { deleting = img })
+                            onReuse = {
+                                prompt = img.prompt; rich = img.rich; size = img.size
+                                if (img.format in listOf("carre", "portrait", "paysage")) format = img.format else { format = ""; exact = img.format }
+                            }, onDelete = { deleting = img })
                     }
                 }
             }
@@ -189,6 +217,12 @@ fun ImageStudio(vm: ChatViewModel, onDismiss: () -> Unit) {
             )
         }
     }
+}
+
+/** Arrondi à 5 s : « 45 s », « 1 min 20 ». */
+private fun duration(seconds: Int): String {
+    val s = ((seconds + 2) / 5 * 5).coerceAtLeast(5)
+    return if (s < 60) "$s s" else "${s / 60} min %02d".format(s % 60)
 }
 
 @Composable

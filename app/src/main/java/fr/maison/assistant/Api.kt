@@ -276,17 +276,18 @@ class Api(private val prefs: Prefs) {
 
     // ---------- Génération d'images (même galerie que la page Images du site) ----------
 
-    data class MyImage(val id: Int, val path: String, val title: String, val prompt: String, val format: String, val rich: Boolean)
+    data class MyImage(val id: Int, val path: String, val title: String, val prompt: String, val format: String, val size: String,
+                       val rich: Boolean)
 
     data class ImageJob(val running: Boolean, val status: String, val ratio: Float, val step: Int, val steps: Int,
-                        val preview: ByteArray?, val error: String?)
+                        val preview: ByteArray?, val error: String?, val left: Int)
 
     private fun job(o: JSONObject?): ImageJob? = o?.let {
         ImageJob(it.optBoolean("running"), it.optString("status"), it.optInt("w", 1).toFloat() / it.optInt("h", 1).coerceAtLeast(1),
             it.optInt("step"), it.optInt("steps", 8).coerceAtLeast(1),
             it.optString("data").substringAfter("base64,", "").takeIf { d -> d.isNotEmpty() }
                 ?.let { d -> android.util.Base64.decode(d, android.util.Base64.DEFAULT) },
-            it.optString("error").takeIf { e -> e.isNotBlank() })
+            it.optString("error").takeIf { e -> e.isNotBlank() }, it.optInt("seconds") - it.optInt("elapsed"))
     }
 
     /** Création en cours et images déjà créées (null si list = false : simple suivi de l'avancement). */
@@ -297,13 +298,21 @@ class Api(private val prefs: Prefs) {
             List(a.length()) { i ->
                 val m = a.getJSONObject(i)
                 MyImage(m.getInt("id"), m.getString("image"), m.optString("titre"), m.optString("demande"), m.optString("format"),
-                    m.optInt("enrichir", 1) != 0)
+                    m.optString("taille", "normale"), m.optInt("enrichir", 1) != 0)
             }
         }
     }
 
-    suspend fun createImage(prompt: String, format: String, rich: Boolean): ImageJob? {
-        val body = JSONObject().put("demande", prompt).put("format", format).put("enrichir", rich)
+    data class ImageEstimate(val w: Int, val h: Int, val seconds: Int, val loading: Boolean, val queued: Boolean)
+
+    /** format : « carre », « portrait », « paysage », « 16:9 » ou « 1920x1080 » ; size : petite, normale ou grande. */
+    suspend fun imageEstimate(format: String, size: String): ImageEstimate {
+        val o = JSONObject(call(request("/api/images/estimation?format=" + URLEncoder.encode(format, "UTF-8") + "&taille=$size").get().build()))
+        return ImageEstimate(o.getInt("w"), o.getInt("h"), o.getInt("seconds"), o.optBoolean("chargement"), o.optBoolean("attente"))
+    }
+
+    suspend fun createImage(prompt: String, format: String, size: String, rich: Boolean): ImageJob? {
+        val body = JSONObject().put("demande", prompt).put("format", format).put("taille", size).put("enrichir", rich)
         return job(JSONObject(call(request("/api/images").post(body.toString().toRequestBody(json)).build())).optJSONObject("job"))
     }
 
