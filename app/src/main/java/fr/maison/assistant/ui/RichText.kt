@@ -105,7 +105,7 @@ private fun StockChart(vm: ChatViewModel, id: Int, alt: String) {
                 addJavascriptInterface(object {
                     @android.webkit.JavascriptInterface
                     fun height(h: Int) {
-                        if (h in 80..900) post { pageHeight = h; StockCharts.heights.put(id, h) }
+                        if (h in 60..2400) post { pageHeight = h; StockCharts.heights.put(id, h) }
                     }
                 }, "AppChart")
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
