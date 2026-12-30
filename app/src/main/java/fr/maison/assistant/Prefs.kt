@@ -91,6 +91,18 @@ class Prefs(context: Context) {
         get() = p.getString("nav_app", "maps") ?: "maps"
         set(v) = p.edit().putString("nav_app", v).apply()
 
+    /** Conversation « Instagram » (0 : pas encore connue) et celle d'avant, reprise quand on en sort. */
+    var instagram: Int
+        get() = p.getInt("instagram", 0)
+        set(v) = p.edit().putInt("instagram", v).apply()
+    var beforeInstagram: Int
+        get() = p.getInt("before_instagram", 0)
+        set(v) = p.edit().putInt("before_instagram", v).apply()
+    /** Durée pendant laquelle Fillipe regarde un réel à l'écran, en secondes. */
+    var reelSeconds: Int
+        get() = p.getInt("reel_seconds", 20)
+        set(v) = p.edit().putInt("reel_seconds", v).apply()
+
     var conversation: Int
         get() = p.getInt("conversation", 0)
         set(v) = p.edit().putInt("conversation", v).apply()

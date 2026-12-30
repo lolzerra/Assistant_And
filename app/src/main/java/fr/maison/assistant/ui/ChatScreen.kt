@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -114,9 +115,13 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit, hasMicPermission: () -
         Column(Modifier.safeDrawingPadding().imePadding()) {
             // En-tête
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Assistant", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, modifier = Modifier.padding(start = 8.dp).weight(1f))
+                Text(if (vm.inInstagram) "Instagram" else "Assistant", maxLines = 1, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, modifier = Modifier.padding(start = 8.dp).weight(1f))
                 IconButton(onClick = { vm.speaker.stop() }) { Icon(Icons.Default.VolumeOff, "Couper la voix") }
                 ConversationMenu(vm)
+                IconButton(onClick = vm::toggleInstagram) {
+                    Icon(Icons.Default.VideoLibrary, if (vm.inInstagram) "Quitter la conversation Instagram" else "Conversation Instagram",
+                        tint = if (vm.inInstagram) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current)
+                }
                 IconButton(onClick = vm::newConversation) { Icon(Icons.Default.AddComment, "Nouvelle conversation") }
                 IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Réglages") }
             }
@@ -125,7 +130,8 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit, hasMicPermission: () -
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), state = listState,
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (vm.messages.isEmpty()) item {
-                    Text("Pose une question, dicte avec 🎤, ou joins une photo ou l'écran.",
+                    Text(if (vm.inInstagram) "Dans Instagram, touche Partager sur un réel, puis choisis Fillipe : sa réaction arrive ici."
+                        else "Pose une question, dicte avec 🎤, ou joins une photo ou l'écran.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 24.dp))
                 }
                 itemsIndexed(vm.messages) { _, m -> Bubble(vm, m) }

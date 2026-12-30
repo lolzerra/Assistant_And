@@ -209,6 +209,7 @@ class AssistActivity : ComponentActivity() {
 
     /** Réglage « Nouvelle conversation à l'appel par raccourci » : chaque appui long repart de zéro. */
     private fun freshConversation() {
+        if (!vm.busy && vm.prefs.conversation != 0 && vm.prefs.conversation == vm.prefs.instagram) vm.leaveInstagram()  // les demandes vocales n'y vont pas
         if (vm.prefs.newOnShortcut && !vm.busy) vm.newConversation()
     }
 

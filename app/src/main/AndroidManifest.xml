@@ -67,6 +67,22 @@
             </intent-filter>
         </receiver>
 
+        <!-- « Partager » depuis Instagram (lien d'un réel) ou la galerie (réel téléchargé) : Fillipe y réagit -->
+        <activity
+            android:name=".ShareActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="Fillipe"
+            android:theme="@style/Theme.Assistant.Overlay"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter android:label="Fillipe">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
+
         <receiver
             android:name=".MemoryActionReceiver"
             android:exported="false" />

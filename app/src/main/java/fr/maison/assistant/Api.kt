@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
@@ -198,14 +199,16 @@ class Api(private val prefs: Prefs) {
         return List(arr.length()) { i ->
             val m = arr.getJSONObject(i)
             val atts = m.optJSONArray("attachments") ?: JSONArray()
-            val images = (0 until atts.length()).map { atts.getJSONObject(it) }.filter { it.optString("kind") == "image" }.map { it.getInt("id") }
+            val images = (0 until atts.length()).map { atts.getJSONObject(it) }.mapNotNull {
+                when (it.optString("kind")) { "image" -> it.getInt("id"); "video" -> -it.getInt("id"); else -> null }
+            }
             Past(m.getString("role"), m.optString("content"), images, if (m.isNull("model")) "" else m.optString("model"))
         }
     }
 
-    /** Image d'une pièce jointe déjà envoyée (pour les miniatures de l'historique). */
+    /** Image d'une pièce jointe déjà envoyée (pour les miniatures de l'historique) ; id négatif : miniature d'une vidéo. */
     suspend fun image(id: Int): ByteArray = withContext(Dispatchers.IO) {
-        http.newCall(request("/api/attachments/$id/image").get().build()).execute().checked().use { it.body!!.bytes() }
+        http.newCall(request(if (id < 0) "/api/attachments/${-id}/thumb" else "/api/attachments/$id/image").get().build()).execute().checked().use { it.body!!.bytes() }
     }
 
     /** Envoie une image (JPEG) ; renvoie l'identifiant de la pièce jointe à passer au message. */
@@ -230,6 +233,16 @@ class Api(private val prefs: Prefs) {
         }
         val url = "/api/attachments?name=" + URLEncoder.encode(name, "UTF-8") + "&side=$side&fps=$fps"
         return JSONObject(call(request(url).post(body).build())).getInt("id")
+    }
+
+    /** Conversation « Instagram » du compte (créée par le site au premier appel). */
+    suspend fun instagram(): Int =
+        JSONObject(call(request("/api/app/instagram?model=" + URLEncoder.encode(prefs.model, "UTF-8")).get().build())).getInt("id")
+
+    /** Réel : fichier vidéo, ou zip de captures d'écran (frames). Renvoie les pièces jointes à passer au message. */
+    suspend fun reel(file: java.io.File, frames: Boolean, screenText: String): JSONArray {
+        val url = "/api/app/instagram/reel?frames=$frames&ecran=" + URLEncoder.encode(screenText.take(1500), "UTF-8")
+        return JSONObject(call(request(url).post(file.asRequestBody("application/octet-stream".toMediaType())).build())).getJSONArray("ids")
     }
 
     /** Résultat d'une action demandée pendant la réponse (le serveur l'attend pour continuer). */

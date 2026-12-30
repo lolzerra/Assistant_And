@@ -80,6 +80,13 @@ class ControlService : AccessibilityService() {
             return withContext(Dispatchers.Main) { s.handle(args) }
         }
 
+        /** Regarde l'écran pendant [seconds] s tant que l'appli [pkg] y est : captures (ms → JPEG) et textes affichés. */
+        suspend fun watch(pkg: String, seconds: Int): Pair<List<Pair<Long, ByteArray>>, String>? {
+            val s = instance ?: return null
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+            return withContext(Dispatchers.Main) { s.watchScreen(pkg, seconds) }
+        }
+
         /** Fin de la réponse de l'assistant : curseur et bouton « Arrêter » disparaissent. */
         fun finish() {
             val s = instance ?: return
@@ -404,6 +411,36 @@ class ControlService : AccessibilityService() {
             ByteArrayOutputStream().use { out -> b.compress(Bitmap.CompressFormat.JPEG, 70, out); out.toByteArray() }
         }
         return Result(text, status, jpeg)
+    }
+
+    private fun showing(pkg: String) = runCatching {
+        rootInActiveWindow?.packageName?.toString() == pkg || windows.any { it.root?.packageName?.toString() == pkg && it.isActive }
+    }.getOrDefault(false)
+
+    private suspend fun watchScreen(pkg: String, seconds: Int): Pair<List<Pair<Long, ByteArray>>, String> {
+        // La fenêtre de partage se ferme, puis l'appli revient au premier plan.
+        withTimeoutOrNull(6000) { while (!showing(pkg)) delay(150) } ?: return emptyList<Pair<Long, ByteArray>>() to ""
+        delay(700)
+        val texts = runCatching { collect() }.getOrDefault(emptyList())
+            .filter { it.kind != "champ" && it.kind != "motdepasse" }.map { it.label.trim() }.filter { it.isNotBlank() }.distinct().joinToString("\n")
+        val shots = mutableListOf<Pair<Long, ByteArray>>()
+        val start = SystemClock.elapsedRealtime()
+        var away = 0
+        while (SystemClock.elapsedRealtime() - start < seconds * 1000L) {
+            val t = SystemClock.elapsedRealtime()
+            // L'appli a été quittée (deux fois de suite : une notification peut passer) : on ne capture rien d'autre.
+            if (showing(pkg)) {
+                away = 0
+                screenshot()?.let { b ->
+                    // Quittée pendant la capture : cette image montre peut-être autre chose.
+                    if (showing(pkg)) shots += (t - start) to withContext(Dispatchers.Default) {
+                        ByteArrayOutputStream().use { out -> b.compress(Bitmap.CompressFormat.JPEG, 75, out); out.toByteArray() }
+                    }
+                }
+            } else if (++away >= 2) break
+            delay((500 - (SystemClock.elapsedRealtime() - t)).coerceAtLeast(30))
+        }
+        return shots to texts
     }
 
     private fun appName(pkg: String): String = runCatching {

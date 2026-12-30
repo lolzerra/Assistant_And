@@ -70,6 +70,38 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         loadConversation()
+        // Un réel partagé vient de recevoir sa réponse : la conversation affichée se met à jour.
+        viewModelScope.launch {
+            Reels.updated.collect { if (it != 0 && !busy && prefs.conversation == prefs.instagram) loadConversation() }
+        }
+    }
+
+    /** Conversation « Instagram » affichée (bouton en haut à droite). */
+    var inInstagram by mutableStateOf(prefs.conversation != 0 && prefs.conversation == prefs.instagram)
+        private set
+
+    private fun refreshInstagram() { inInstagram = prefs.conversation != 0 && prefs.conversation == prefs.instagram }
+
+    fun toggleInstagram() {
+        if (busy) { notice = "Attends la fin de la réponse"; return }
+        if (inInstagram) { leaveInstagram(); return }
+        viewModelScope.launch {
+            runCatching { api.instagram() }
+                .onSuccess { id ->
+                    prefs.instagram = id
+                    prefs.beforeInstagram = prefs.conversation
+                    messages.clear()
+                    openConversation(id)
+                }
+                .onFailure { notice = "Conversation Instagram indisponible : ${it.message}" }
+        }
+    }
+
+    /** Retour à la conversation d'avant (ou à une nouvelle). */
+    fun leaveInstagram() {
+        val back = prefs.beforeInstagram.takeIf { it != prefs.instagram } ?: 0
+        messages.clear()
+        if (back == 0) newConversation() else openConversation(back)
     }
 
     fun uploadJournal() {
@@ -98,6 +130,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 .onSuccess { list ->
                     if (prefs.conversation != cid) return@onSuccess // nouvelle conversation entre-temps
                     shown = cid
+                    refreshInstagram()
                     messages.clear()
                     list.forEach { m -> messages.add(Msg(user = m.role == "user", text = m.text, imageIds = m.images)) }
                     checkModel(list.lastOrNull { it.role == "assistant" && it.model.isNotBlank() }?.model)
@@ -122,6 +155,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         modelWarning = null
         speaker.stop()
         prefs.conversation = 0
+        refreshInstagram()
         shown = 0
         messages.clear()
         attachments.clear()
@@ -158,6 +192,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         attachments.clear()
         notice = null
         prefs.conversation = id
+        refreshInstagram()
         shown = 0
         loadConversation()
     }

@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
         if (cid == 0) return
         intent?.removeExtra(EXTRA_CONVERSATION)
         Journal.log("ouverture depuis une alerte : conversation $cid")
+        if (cid == vm.prefs.instagram && vm.prefs.conversation != cid) vm.prefs.beforeInstagram = vm.prefs.conversation
         vm.openConversation(cid)
     }
 
