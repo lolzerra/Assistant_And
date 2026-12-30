@@ -269,6 +269,43 @@ class Api(private val prefs: Prefs) {
         http.newCall(request(path).get().build()).execute().checked().use { it.body!!.bytes() }
     }
 
+    // ---------- Génération d'images (même galerie que la page Images du site) ----------
+
+    data class MyImage(val id: Int, val path: String, val title: String, val prompt: String, val format: String, val rich: Boolean)
+
+    data class ImageJob(val running: Boolean, val status: String, val ratio: Float, val step: Int, val steps: Int,
+                        val preview: ByteArray?, val error: String?)
+
+    private fun job(o: JSONObject?): ImageJob? = o?.let {
+        ImageJob(it.optBoolean("running"), it.optString("status"), it.optInt("w", 1).toFloat() / it.optInt("h", 1).coerceAtLeast(1),
+            it.optInt("step"), it.optInt("steps", 8).coerceAtLeast(1),
+            it.optString("data").substringAfter("base64,", "").takeIf { d -> d.isNotEmpty() }
+                ?.let { d -> android.util.Base64.decode(d, android.util.Base64.DEFAULT) },
+            it.optString("error").takeIf { e -> e.isNotBlank() })
+    }
+
+    /** Création en cours et images déjà créées (null si list = false : simple suivi de l'avancement). */
+    suspend fun images(list: Boolean): Pair<ImageJob?, List<MyImage>?> {
+        val o = JSONObject(call(request("/api/images?liste=" + if (list) 1 else 0).get().build()))
+        val arr = o.optJSONArray("images")
+        return job(o.optJSONObject("job")) to arr?.let { a ->
+            List(a.length()) { i ->
+                val m = a.getJSONObject(i)
+                MyImage(m.getInt("id"), m.getString("image"), m.optString("titre"), m.optString("demande"), m.optString("format"),
+                    m.optInt("enrichir", 1) != 0)
+            }
+        }
+    }
+
+    suspend fun createImage(prompt: String, format: String, rich: Boolean): ImageJob? {
+        val body = JSONObject().put("demande", prompt).put("format", format).put("enrichir", rich)
+        return job(JSONObject(call(request("/api/images").post(body.toString().toRequestBody(json)).build())).optJSONObject("job"))
+    }
+
+    suspend fun stopImage() { call(request("/api/images/job").delete().build()) }
+
+    suspend fun deleteImage(id: Int) { call(request("/api/images/$id").delete().build()) }
+
     /** Page du graphique boursier n° id (outil courbe_bourse), avec ses données incluses. */
     suspend fun chartHtml(id: Int): String = call(request("/api/charts/$id").get().build())
 

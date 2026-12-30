@@ -81,7 +81,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Conversation « Instagram » affichée (bouton en haut à droite). */
+    /** Conversation « Instagram » affichée (menu ⋮). */
     var inInstagram by mutableStateOf(prefs.conversation != 0 && prefs.conversation == prefs.instagram)
         private set
 

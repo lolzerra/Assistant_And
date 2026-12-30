@@ -49,7 +49,6 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.StopCircle
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -128,10 +127,6 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit, hasMicPermission: () -
                 Text(if (vm.inInstagram) "Instagram" else "Assistant", maxLines = 1, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, modifier = Modifier.padding(start = 8.dp).weight(1f))
                 IconButton(onClick = { vm.speaker.stop() }) { Icon(Icons.Default.VolumeOff, "Couper la voix") }
                 ConversationMenu(vm)
-                IconButton(onClick = vm::toggleInstagram) {
-                    Icon(Icons.Default.VideoLibrary, if (vm.inInstagram) "Quitter la conversation Instagram" else "Conversation Instagram",
-                        tint = if (vm.inInstagram) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current)
-                }
                 IconButton(onClick = vm::newConversation) { Icon(Icons.Default.AddComment, "Nouvelle conversation") }
                 IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Réglages") }
             }

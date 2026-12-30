@@ -15,11 +15,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -57,6 +59,7 @@ fun ConversationMenu(vm: ChatViewModel) {
     var saving by remember { mutableStateOf(false) }
     var browsing by remember { mutableStateOf(false) }
     var navigating by remember { mutableStateOf(false) }
+    var drawing by remember { mutableStateOf(false) }
 
     IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Plus") }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -82,6 +85,16 @@ fun ConversationMenu(vm: ChatViewModel) {
             onClick = { open = false; browsing = true },
         )
         DropdownMenuItem(
+            text = { Text(if (vm.inInstagram) "Quitter Instagram" else "Instagram") },
+            leadingIcon = { Icon(Icons.Default.VideoLibrary, null) },
+            onClick = { open = false; vm.toggleInstagram() },
+        )
+        DropdownMenuItem(
+            text = { Text("Génération d'images") },
+            leadingIcon = { Icon(Icons.Default.Image, null) },
+            onClick = { open = false; drawing = true },
+        )
+        DropdownMenuItem(
             text = { Text(if (fr.maison.assistant.NavMode.active) "Quitter le mode navigation" else "Mode navigation") },
             leadingIcon = { Icon(Icons.Default.DirectionsCar, null) },
             onClick = {
@@ -94,6 +107,7 @@ fun ConversationMenu(vm: ChatViewModel) {
     if (saving) SaveDialog(onDismiss = { saving = false }) { where -> saving = false; vm.saveConversation(where) }
     if (browsing) SavedDialog(vm, onDismiss = { browsing = false })
     if (navigating) NavDialog(vm, onDismiss = { navigating = false })
+    if (drawing) ImageStudio(vm, onDismiss = { drawing = false })
 }
 
 @Composable
