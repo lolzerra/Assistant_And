@@ -71,7 +71,18 @@ object Reels {
     }
 
     private fun message(caption: String, link: String) =
-        listOf("🎬 Réel Instagram", caption.trim(), link).filter { it.isNotBlank() }.joinToString("\n")
+        listOf(HEAD, caption.trim(), link).filter { it.isNotBlank() }.joinToString("\n")
+
+    private const val HEAD = "🎬 Réel Instagram"
+
+    fun isReel(text: String) = text.startsWith(HEAD)
+
+    /** Message d'un réel → (petit mot, lien) ; l'un et l'autre peuvent être vides. */
+    fun parse(text: String): Pair<String, String> {
+        val lines = text.removePrefix(HEAD).trim().lines()
+        val link = lines.last().trim().takeIf { isInstagram(it) && !it.contains(' ') }.orEmpty()
+        return (if (link.isEmpty()) lines else lines.dropLast(1)).joinToString("\n").trim() to link
+    }
 
     private fun launch(context: Context, prepare: suspend (Api, Prefs) -> Pair<org.json.JSONArray, String>) {
         val app = context.applicationContext

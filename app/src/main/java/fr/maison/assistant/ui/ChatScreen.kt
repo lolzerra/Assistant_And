@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import fr.maison.assistant.ChatViewModel
 import fr.maison.assistant.Msg
+import fr.maison.assistant.Reels
 import fr.maison.assistant.ScreenCapture
 import java.io.File
 
@@ -242,7 +243,10 @@ private fun RemoteThumb(vm: ChatViewModel, id: Int, size: Dp) {
 internal fun Bubble(vm: ChatViewModel, m: Msg) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (m.user) Alignment.End else Alignment.Start) {
-        if (m.user) {
+        val reel = if (m.user && Reels.isReel(m.text)) m.imageIds.firstOrNull { it < 0 } else null
+        if (reel != null) {
+            ReelCard(vm, m, reel)
+        } else if (m.user) {
             Column(Modifier.widthIn(max = 320.dp).background(colors.primary, RoundedCornerShape(14.dp)).padding(10.dp)) {
                 if (m.text.isNotEmpty()) Text(m.text, color = colors.onPrimary)
                 if (m.thumbs.isNotEmpty() || m.imageIds.isNotEmpty()) {

@@ -191,7 +191,7 @@ class Api(private val prefs: Prefs) {
         return if (o.optString("state") == "pending") null else o
     }
 
-    data class Past(val role: String, val text: String, val images: List<Int>, val model: String = "")
+    data class Past(val role: String, val text: String, val images: List<Int>, val model: String = "", val author: String = "")
 
     /** Messages d'une conversation, avec les identifiants de leurs images, pour réafficher la discussion en cours. */
     suspend fun messages(conversation: Int): List<Past> {
@@ -202,7 +202,7 @@ class Api(private val prefs: Prefs) {
             val images = (0 until atts.length()).map { atts.getJSONObject(it) }.mapNotNull {
                 when (it.optString("kind")) { "image" -> it.getInt("id"); "video" -> -it.getInt("id"); else -> null }
             }
-            Past(m.getString("role"), m.optString("content"), images, if (m.isNull("model")) "" else m.optString("model"))
+            Past(m.getString("role"), m.optString("content"), images, if (m.isNull("model")) "" else m.optString("model"), m.optString("reel_author"))
         }
     }
 

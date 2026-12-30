@@ -23,6 +23,7 @@ data class Msg(
     val steps: List<String> = emptyList(),
     val thumbs: List<ImageBitmap> = emptyList(),  // images envoyées depuis le téléphone
     val imageIds: List<Int> = emptyList(),       // images d'un message rechargé depuis le serveur
+    val author: String = "",  // réel Instagram : compte qui l'a publié
     val error: String? = null,
     val stats: String? = null,
     val pending: Boolean = false,
@@ -132,7 +133,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     shown = cid
                     refreshInstagram()
                     messages.clear()
-                    list.forEach { m -> messages.add(Msg(user = m.role == "user", text = m.text, imageIds = m.images)) }
+                    list.forEach { m -> messages.add(Msg(user = m.role == "user", text = m.text, imageIds = m.images, author = m.author)) }
                     checkModel(list.lastOrNull { it.role == "assistant" && it.model.isNotBlank() }?.model)
                 }
                 .onFailure { prefs.conversation = 0 } // conversation supprimée sur le site : on repart de zéro
