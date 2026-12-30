@@ -239,12 +239,17 @@ class Api(private val prefs: Prefs) {
     suspend fun instagram(): Int =
         JSONObject(call(request("/api/app/instagram?model=" + URLEncoder.encode(prefs.model, "UTF-8")).get().build())).getInt("id")
 
-    /** Réel reçu par le site : pièces jointes à passer au message (la vidéo d'abord) et compte qui l'a publié. */
-    data class Reel(val ids: JSONArray, val author: String)
+    /** Publication reçue par le site : pièces jointes à passer au message, compte qui l'a publiée, et ses éléments dans l'ordre
+     *  (> 0 : photo, < 0 : vidéo, comme Past.images). */
+    data class Reel(val ids: JSONArray, val author: String, val media: List<Int>)
 
-    private fun reelOf(text: String) = JSONObject(text).let { Reel(it.getJSONArray("ids"), it.optString("author")) }
+    private fun reelOf(text: String) = JSONObject(text).let {
+        val ids = it.getJSONArray("ids")
+        val media = it.optJSONArray("media")
+        Reel(ids, it.optString("author"), if (media != null) List(media.length()) { i -> media.getInt(i) } else listOf(-ids.getInt(0)))
+    }
 
-    /** Réel public : le site récupère la vidéo à partir du lien. */
+    /** Réel, photo ou carrousel public : le site récupère son contenu à partir du lien. */
     suspend fun reelLink(url: String): Reel = reelOf(call(request("/api/app/instagram/lien").post(JSONObject().put("url", url).toString().toRequestBody(json)).build()))
 
     /** Réel : fichier vidéo, ou zip de captures d'écran (frames). Renvoie les pièces jointes à passer au message. */

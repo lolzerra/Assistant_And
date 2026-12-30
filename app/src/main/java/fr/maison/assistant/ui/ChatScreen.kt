@@ -135,7 +135,7 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit, hasMicPermission: () -
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), state = listState,
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (vm.messages.isEmpty() && !(vm.inInstagram && Reels.pending.isNotEmpty())) item {
-                    Text(if (vm.inInstagram) "Dans Instagram, touche Partager sur un réel, puis choisis Fillipe : sa réaction arrive ici."
+                    Text(if (vm.inInstagram) "Dans Instagram, touche Partager sur un réel, une photo ou un carrousel, puis choisis Fillipe : sa réaction arrive ici."
                         else "Pose une question, dicte avec 🎤, ou joins une photo ou l'écran.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 24.dp))
                 }
@@ -248,9 +248,8 @@ private fun RemoteThumb(vm: ChatViewModel, id: Int, size: Dp) {
 internal fun Bubble(vm: ChatViewModel, m: Msg) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (m.user) Alignment.End else Alignment.Start) {
-        val reel = if (m.user && Reels.isReel(m.text)) m.imageIds.firstOrNull { it < 0 } else null
-        if (reel != null) {
-            ReelCard(vm, m, reel)
+        if (m.user && m.imageIds.isNotEmpty() && Reels.isReel(m.text)) {
+            ReelCard(vm, m, m.imageIds)
         } else if (m.user) {
             Column(Modifier.widthIn(max = 320.dp).background(colors.primary, RoundedCornerShape(14.dp)).padding(10.dp)) {
                 if (m.text.isNotEmpty()) Text(m.text, color = colors.onPrimary)

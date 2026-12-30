@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,7 +22,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Réels Instagram partagés à Fillipe : le site récupère la vidéo à partir du lien, l'utilisateur continue ce qu'il fait
+ * Réels, photos et carrousels Instagram partagés à Fillipe : le site récupère le contenu à partir du lien, l'utilisateur continue ce qu'il fait
  * et la réponse arrive en notification. Pour un réel privé, il reste la vidéo partagée depuis la galerie, ou « à l'écran » :
  * Fillipe le regarde avec le contrôle du téléphone (images, auteur, légende ; pas le son).
  */
@@ -37,7 +36,7 @@ object Reels {
     /** Réel en route, affiché tout de suite dans la conversation : envoyé → vu → en train d'écrire. */
     class Pending(val text: String) {
         var step by mutableStateOf(Step.SENT)
-        var video by mutableIntStateOf(0)  // pièce jointe de la vidéo, une fois reçue par le site
+        var media by mutableStateOf<List<Int>>(emptyList())  // photos (> 0) et vidéos (< 0), une fois reçues par le site
         var author by mutableStateOf("")
         var error by mutableStateOf("")
         /** Réponse enregistrée : disparaît dès que la conversation est rechargée. */
@@ -97,12 +96,22 @@ object Reels {
         listOf(HEAD, caption.trim(), link).filter { it.isNotBlank() }.joinToString("\n")
 
     private const val HEAD = "🎬 Réel Instagram"
+    private const val HEAD_PHOTO = "📷 Photo Instagram"
+    private const val HEAD_CAROUSEL = "🖼️ Carrousel Instagram"
+    private val heads = listOf(HEAD, HEAD_PHOTO, HEAD_CAROUSEL)
 
-    fun isReel(text: String) = text.startsWith(HEAD)
+    fun isReel(text: String) = heads.any { text.startsWith(it) }
+
+    /** Le type n'est connu qu'une fois la publication reçue par le site. */
+    private fun headed(text: String, media: List<Int>) = when {
+        media.size > 1 -> HEAD_CAROUSEL
+        media.single() > 0 -> HEAD_PHOTO
+        else -> HEAD
+    } + text.removePrefix(HEAD)
 
     /** Message d'un réel → (petit mot, lien) ; l'un et l'autre peuvent être vides. */
     fun parse(text: String): Pair<String, String> {
-        val lines = text.removePrefix(HEAD).trim().lines()
+        val lines = text.removePrefix(heads.firstOrNull { text.startsWith(it) }.orEmpty()).trim().lines()
         val link = lines.last().trim().takeIf { isInstagram(it) && !it.contains(' ') }.orEmpty()
         return (if (link.isEmpty()) lines else lines.dropLast(1)).joinToString("\n").trim() to link
     }
@@ -117,11 +126,11 @@ object Reels {
             runCatching {
                 val reel = prepare(api)
                 item.author = reel.author
-                item.video = reel.ids.getInt(0)
+                item.media = reel.media
                 oneAtATime.withLock {
                     cid = api.instagram()
                     prefs.instagram = cid
-                    val body = JSONObject().put("content", text).put("attachments", reel.ids).put("model", prefs.model)
+                    val body = JSONObject().put("content", headed(text, reel.media)).put("attachments", reel.ids).put("model", prefs.model)
                         .put("think_level", if (prefs.think) 2 else 0).put("web", prefs.web).put("label", "Assistant")
                         .put("instructions", prefs.instructions)
                     var reply = ""
@@ -137,7 +146,7 @@ object Reels {
                             // Rien ne s'exécute sur le téléphone pendant une réaction : un réel ne doit rien pouvoir déclencher.
                             ev.has("phone_query") -> runCatching {
                                 api.phoneResult(ev.getJSONObject("phone_query").getString("id"),
-                                    "Erreur : outils du téléphone indisponibles pour un réel. Réagis simplement à la vidéo.")
+                                    "Erreur : outils du téléphone indisponibles pour une publication. Réagis simplement à ce que tu vois.")
                             }
                             ev.has("error") -> throw ApiError(ev.getString("error"))
                         }
@@ -149,12 +158,12 @@ object Reels {
                 Journal.log("réel : réponse reçue (${reply.length} caractères)")
                 item.done = true
                 // Conversation déjà sous les yeux : la réponse s'y affiche, pas besoin de notification.
-                if (!(WakeWord.appVisible && prefs.conversation == cid)) AlertReceiver.show(app, cid, "🎬 Fillipe", reply.ifBlank { "J'ai vu ton réel, mais je n'ai rien trouvé à dire." })
+                if (!(WakeWord.appVisible && prefs.conversation == cid)) AlertReceiver.show(app, cid, "🎬 Fillipe", reply.ifBlank { "J'ai vu ta publication, mais je n'ai rien trouvé à dire." })
             }.onFailure {
                 Journal.log("réel : échec ${it.javaClass.simpleName} ${it.message}")
                 item.error = it.message ?: "Le site n'a pas répondu"
                 item.step = Step.FAILED
-                AlertReceiver.show(app, cid, "🎬 Réel non envoyé", it.message ?: "Le site n'a pas répondu")
+                AlertReceiver.show(app, cid, "🎬 Publication non envoyée", it.message ?: "Le site n'a pas répondu")
             }
             updated.value++
         }

@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -57,50 +59,74 @@ import kotlinx.coroutines.withContext
 
 private val InstaColors = Brush.linearGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFF4F5BD5)))
 /** Miniatures déjà chargées : la conversation défile sans les redemander au site. */
-private val covers = LruCache<Int, ImageBitmap>(12)
+private val covers = LruCache<Int, ImageBitmap>(40)
 
-/** Réel partagé, comme dans une conversation Instagram : auteur, grande miniature (un appui ouvre le réel), puis le petit mot. */
+/** Publication partagée, comme dans une conversation Instagram : auteur, image (un appui ouvre la publication, on fait
+ *  glisser un carrousel), puis le petit mot. media : photos (> 0) et vidéos (< 0) ; vide tant que le site les récupère. */
 @Composable
-internal fun ReelCard(vm: ChatViewModel, m: Msg, video: Int?) {
+internal fun ReelCard(vm: ChatViewModel, m: Msg, media: List<Int>) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val (caption, link) = Reels.parse(m.text)
-    val cover by produceState(video?.let { covers.get(it) }, video) {
-        if (value == null && video != null) value = runCatching {
-            val bytes = vm.api.image(video)
-            withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
-        }.getOrNull()?.also { covers.put(video, it) }
-    }
+    val reel = media.isEmpty() || media.size == 1 && media[0] < 0
+    val open = Modifier.clickable(enabled = link.isNotEmpty(), onClickLabel = "Ouvrir dans Instagram") { openReel(context, link) }
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Column(Modifier.width(120.dp).clip(RoundedCornerShape(14.dp)).background(colors.surfaceVariant)
-            .clickable(enabled = link.isNotEmpty(), onClickLabel = "Ouvrir dans Instagram") { openReel(context, link) }) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+        Column(Modifier.width(if (reel) 120.dp else 160.dp).clip(RoundedCornerShape(14.dp)).background(colors.surfaceVariant)) {
+            Row(Modifier.fillMaxWidth().then(open).padding(horizontal = 7.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(20.dp).background(InstaColors, CircleShape), contentAlignment = Alignment.Center) {
                     Text(m.author.firstOrNull()?.uppercase() ?: "🎬", color = Color.White, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Text(m.author.ifBlank { "Réel" }, color = colors.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                Text(m.author.ifBlank { if (reel) "Réel" else "Publication" }, color = colors.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             // Place réservée dès le départ : la liste ne saute pas quand l'image arrive.
-            Box(Modifier.fillMaxWidth().aspectRatio(9f / 16f).background(Color.Black), contentAlignment = Alignment.Center) {
-                cover?.let { Image(it, "Miniature du réel", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                if (link.isNotEmpty()) Box(Modifier.size(34.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.PlayArrow, null, Modifier.size(22.dp), tint = Color.White)
+            if (media.size > 1) {
+                val pager = rememberPagerState { media.size }
+                Box(Modifier.fillMaxWidth().aspectRatio(4f / 5f)) {
+                    HorizontalPager(pager, Modifier.fillMaxSize()) { i -> Slide(vm, media[i], open.fillMaxSize()) }
+                    Text("${pager.currentPage + 1}/${media.size}", color = Color.White, fontSize = 11.sp, lineHeight = 13.sp,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                            .padding(horizontal = 7.dp, vertical = 2.dp))
                 }
-            }
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)) {
+                    repeat(media.size) { i ->
+                        Box(Modifier.size(4.dp).background(if (i == pager.currentPage) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.35f), CircleShape))
+                    }
+                }
+            } else Slide(vm, media.firstOrNull(), open.fillMaxWidth().aspectRatio(if (reel) 9f / 16f else 4f / 5f), play = reel && link.isNotEmpty())
         }
         if (caption.isNotEmpty()) Text(caption, color = colors.onPrimary,
             modifier = Modifier.widthIn(max = 320.dp).background(colors.primary, RoundedCornerShape(14.dp)).padding(10.dp))
     }
 }
 
+/** Une photo, ou la miniature d'une vidéo avec son bouton ▶. */
+@Composable
+private fun Slide(vm: ChatViewModel, id: Int?, modifier: Modifier, play: Boolean = id != null && id < 0) {
+    val cover by produceState(id?.let { covers.get(it) }, id) {
+        if (value == null && id != null) value = runCatching {
+            val bytes = vm.api.image(id)
+            withContext(Dispatchers.Default) {
+                // Affichée petite : une photo de 1080 px n'a pas besoin d'être décodée en entier.
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = if (id > 0) 2 else 1 })?.asImageBitmap()
+            }
+        }.getOrNull()?.also { covers.put(id, it) }
+    }
+    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+        cover?.let { Image(it, if (play) "Miniature de la vidéo" else "Photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        if (play) Box(Modifier.size(34.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.PlayArrow, null, Modifier.size(22.dp), tint = Color.White)
+        }
+    }
+}
+
 /** Réels en route : la carte apparaît tout de suite, puis « Vu », les trois points, et enfin la réponse. */
 @Composable
 internal fun PendingReel(vm: ChatViewModel, p: Reels.Pending) {
-    val saved = p.video != 0 && vm.messages.any { -p.video in it.imageIds }  // déjà dans la conversation rechargée
+    val saved = vm.messages.any { m -> p.media.any { it in m.imageIds } }  // déjà dans la conversation rechargée
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (!saved) ReelCard(vm, Msg(user = true, text = p.text, author = p.author), if (p.video != 0) -p.video else null)
+        if (!saved) ReelCard(vm, Msg(user = true, text = p.text, author = p.author), p.media)
         when (p.step) {
             Reels.Step.SENT -> Seen("Envoyé")
             Reels.Step.SEEN -> Seen("Vu")
@@ -147,5 +173,5 @@ private fun openReel(context: Context, link: String) {
     val view = Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(Intent(view).setPackage(Reels.INSTAGRAM)) }
         .recoverCatching { context.startActivity(view) }
-        .onFailure { Toast.makeText(context, "Impossible d'ouvrir le réel", Toast.LENGTH_SHORT).show() }
+        .onFailure { Toast.makeText(context, "Impossible d'ouvrir la publication", Toast.LENGTH_SHORT).show() }
 }

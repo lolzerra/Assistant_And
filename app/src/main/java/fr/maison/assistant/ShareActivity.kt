@@ -52,7 +52,7 @@ class ShareActivity : ComponentActivity() {
             intent.action != Intent.ACTION_SEND -> "Rien à envoyer."
             !prefs.loggedIn -> "Connecte-toi d'abord dans l'appli Assistant."
             video != null -> null
-            !Reels.isInstagram(link) -> "Fillipe attend un réel Instagram ou une vidéo."
+            !Reels.isInstagram(link) -> "Fillipe attend une publication Instagram ou une vidéo."
             else -> null
         }
         Journal.log("partage reçu : ${if (video != null) "vidéo" else if (link.isNotEmpty()) "lien" else "autre"}${problem?.let { " → refusé" }.orEmpty()}")
@@ -98,7 +98,7 @@ class ShareActivity : ComponentActivity() {
                                 if (video == null && ControlService.enabled()) FilterChip(selected = onScreen, onClick = { onScreen = !onScreen },
                                     label = { Text("Compte privé : regarder sur mon écran") })
                                 if (video == null && onScreen) {
-                                    Text("Il regarde le réel sur ton écran, sans le son. Laisse-le affiché :",
+                                    Text("Il regarde ton écran, sans le son. Laisse la publication affichée (fais défiler le carrousel) :",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         listOf(10, 20, 40, 60).forEach { s ->

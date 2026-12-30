@@ -138,7 +138,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     refreshInstagram()
                     messages.clear()
                     list.forEach { m -> messages.add(Msg(user = m.role == "user", text = m.text, imageIds = m.images, author = m.author)) }
-                    Reels.pending.removeAll { p -> p.done && list.any { -p.video in it.images } }
+                    Reels.pending.removeAll { p -> p.done && list.any { m -> p.media.any { it in m.images } } }
                     checkModel(list.lastOrNull { it.role == "assistant" && it.model.isNotBlank() }?.model)
                 }
                 .onFailure { prefs.conversation = 0 } // conversation supprimée sur le site : on repart de zéro
