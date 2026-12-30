@@ -126,6 +126,27 @@ class Api(private val prefs: Prefs) {
         call(request("/api/control_tips/$id").delete().build())
     }
 
+    data class DictationFix(val id: Int, val heard: String, val wanted: String)
+
+    /** Corrections de dictée (communes avec le site) : le serveur les applique au texte transcrit. */
+    suspend fun dictationFixes(): List<DictationFix> {
+        val arr = JSONObject(call(request("/api/dictation_fixes").get().build())).getJSONArray("corrections")
+        return List(arr.length()) { i ->
+            val f = arr.getJSONObject(i)
+            DictationFix(f.getInt("id"), f.getString("entendu"), f.getString("voulu"))
+        }
+    }
+
+    /** heard : une ou plusieurs écritures, séparées par des virgules. */
+    suspend fun dictationFixAdd(heard: String, wanted: String) {
+        val body = JSONObject().put("entendu", heard).put("voulu", wanted)
+        call(request("/api/dictation_fixes").post(body.toString().toRequestBody(json)).build())
+    }
+
+    suspend fun dictationFixDelete(id: Int) {
+        call(request("/api/dictation_fixes/$id").delete().build())
+    }
+
     /** Titre vide : le serveur en tire un de la description. */
     suspend fun memoryAdd(title: String, text: String) {
         val body = JSONObject().put("texte", text).apply { if (title.isNotBlank()) put("titre", title) }

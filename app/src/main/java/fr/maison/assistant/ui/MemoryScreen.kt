@@ -97,6 +97,7 @@ private fun MemoryDialog(vm: ChatViewModel, onDismiss: () -> Unit) {
     var proposals by remember { mutableStateOf<List<Api.Proposal>>(emptyList()) }
     var tab by remember { mutableStateOf(0) }
     var tips by remember { mutableStateOf<List<Api.ControlTip>?>(null) }
+    var fixes by remember { mutableStateOf<List<Api.DictationFix>?>(null) }
     val context = LocalContext.current
 
     LaunchedEffect(query, reload) {
@@ -104,6 +105,7 @@ private fun MemoryDialog(vm: ChatViewModel, onDismiss: () -> Unit) {
         runCatching { vm.api.memory(query.trim()).second }.onSuccess { list = it; error = null }.onFailure { error = it.message }
         runCatching { vm.api.memoryProposals() }.onSuccess { proposals = it }
         runCatching { vm.api.controlTips() }.onSuccess { tips = it }
+        runCatching { vm.api.dictationFixes() }.onSuccess { fixes = it }
     }
     fun act(block: suspend () -> Unit) = scope.launch {
         runCatching { block() }.onSuccess { reload++ }.onFailure { error = it.message }
@@ -116,11 +118,18 @@ private fun MemoryDialog(vm: ChatViewModel, onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TabRow(selectedTabIndex = tab) {
                     Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Souvenirs") })
-                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Mémoire de contrôle") })
+                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Contrôle") })
+                    Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Dictée") })
                 }
                 if (tab == 1) {
                     ControlTipAdd { pkg, app, title, text -> act { vm.api.controlTipAdd(pkg, app, title, text) } }
                     ControlTips(tips) { t -> tips = tips?.minus(t); act { vm.api.controlTipDelete(t.id) } }
+                    error?.let { Text("⚠ $it", color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                    return@Column
+                }
+                if (tab == 2) {
+                    DictationFixes(fixes, onAdd = { heard, wanted -> act { vm.api.dictationFixAdd(heard, wanted) } },
+                        onDelete = { f -> fixes = fixes?.minus(f); act { vm.api.dictationFixDelete(f.id) } })
                     error?.let { Text("⚠ $it", color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                     return@Column
                 }
@@ -270,6 +279,40 @@ private fun ControlTips(tips: List<Api.ControlTip>?, onDelete: (Api.ControlTip) 
                         }
                         IconButton(onClick = { onDelete(t) }) { Icon(Icons.Default.Close, "Oublier") }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** Corrections de dictée : ce que la dictée écrit → ce qu'il faut écrire. */
+@Composable
+private fun DictationFixes(fixes: List<Api.DictationFix>?, onAdd: (heard: String, wanted: String) -> Unit, onDelete: (Api.DictationFix) -> Unit) {
+    var heard by remember { mutableStateOf("") }
+    var wanted by remember { mutableStateOf("") }
+    Text("Quand la dictée se trompe toujours sur le même mot, il est remplacé avant d'être envoyé. Plusieurs écritures : sépare-les par des virgules.",
+        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+    OutlinedTextField(heard, { heard = it.take(400) }, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text("La dictée écrit, ex. « Thibaut »") })
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(wanted, { wanted = it.take(60) }, Modifier.weight(1f), singleLine = true,
+            label = { Text("Il faut écrire") })
+        TextButton(enabled = heard.isNotBlank() && wanted.isNotBlank(), onClick = {
+            onAdd(heard.trim(), wanted.trim())
+            heard = ""; wanted = ""
+        }) { Text("Ajouter") }
+    }
+    when {
+        fixes == null -> Text("Chargement…")
+        fixes.isEmpty() -> Text("Aucune correction pour l'instant.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else -> LazyColumn(Modifier.heightIn(max = 320.dp)) {
+            items(fixes, key = { it.id }) { f ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(buildAnnotatedString {
+                        append("${f.heard} → ")
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(f.wanted) }
+                    }, Modifier.weight(1f), fontSize = 14.sp)
+                    IconButton(onClick = { onDelete(f) }) { Icon(Icons.Default.Close, "Retirer") }
                 }
             }
         }
