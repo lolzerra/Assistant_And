@@ -66,21 +66,21 @@ internal fun ReelCard(vm: ChatViewModel, m: Msg, video: Int) {
         }.getOrNull()?.also { covers.put(video, it) }
     }
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Column(Modifier.width(240.dp).clip(RoundedCornerShape(18.dp)).background(colors.surfaceVariant)
+        Column(Modifier.width(120.dp).clip(RoundedCornerShape(14.dp)).background(colors.surfaceVariant)
             .clickable(enabled = link.isNotEmpty(), onClickLabel = "Ouvrir dans Instagram") { openReel(context, link) }) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(26.dp).background(InstaColors, CircleShape), contentAlignment = Alignment.Center) {
-                    Text(m.author.firstOrNull()?.uppercase() ?: "🎬", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(20.dp).background(InstaColors, CircleShape), contentAlignment = Alignment.Center) {
+                    Text(m.author.firstOrNull()?.uppercase() ?: "🎬", color = Color.White, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Text(m.author.ifBlank { "Réel" }, color = colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                Text(m.author.ifBlank { "Réel" }, color = colors.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             // Place réservée dès le départ : la liste ne saute pas quand l'image arrive.
             Box(Modifier.fillMaxWidth().aspectRatio(9f / 16f).background(Color.Black), contentAlignment = Alignment.Center) {
                 cover?.let { Image(it, "Miniature du réel", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                if (link.isNotEmpty()) Box(Modifier.size(54.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.PlayArrow, null, Modifier.size(34.dp), tint = Color.White)
+                if (link.isNotEmpty()) Box(Modifier.size(34.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.PlayArrow, null, Modifier.size(22.dp), tint = Color.White)
                 }
             }
         }
