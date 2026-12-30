@@ -277,15 +277,8 @@ internal fun Bubble(vm: ChatViewModel, m: Msg) {
             }
             // Conversation Instagram : comme une messagerie, le message arrive entier.
             val chatting = vm.inInstagram && m.pending && m.actions.isEmpty()
-            // Image en cours de création : l'aperçu se précise jusqu'à l'image finale (affichée dans le texte).
-            if (m.pending && m.preview != null && !m.text.contains("/api/web_images/")) {
-                androidx.compose.foundation.Image(m.preview, "Image en cours", contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                    modifier = Modifier.padding(vertical = 4.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(10.dp)))
-            }
-            m.previewNote?.takeIf { m.pending && !m.text.contains("/api/web_images/") }?.let {
-                Text("🎨 $it", color = colors.onSurfaceVariant, fontSize = 12.sp)
-            }
-            if (chatting) InstaWaiting(m) else if (m.text.isEmpty() && m.pending) Waiting(m)
+            m.gen?.takeIf { m.pending }?.let { ImageProgress(it) }
+            if (chatting) InstaWaiting(m) else if (m.text.isEmpty() && m.pending && m.gen == null) Waiting(m)
             if (!chatting) RichText(vm, m.text)
             m.actions.forEach { PhoneCard(it) }
             m.error?.let { Text("⚠ $it", color = colors.error, fontSize = 13.sp) }

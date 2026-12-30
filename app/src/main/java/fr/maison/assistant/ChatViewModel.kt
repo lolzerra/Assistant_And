@@ -17,6 +17,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+/** Image en cours de création : cadre noir, aperçu qui se précise, barre d'avancement (null = chargement). */
+data class ImageGen(val note: String, val ratio: Float = 1f, val preview: ImageBitmap? = null, val progress: Float? = null)
+
 data class Msg(
     val user: Boolean,
     val text: String,
@@ -32,8 +35,7 @@ data class Msg(
     val phases: List<String> = emptyList(),  // avant le premier mot : outils, consigne, conversation… dans l'ordre
     val reading: String? = null,  // « 18 400 / 42 750 tokens lus » (llama.cpp) pendant l'étape en cours
     val started: Long = 0L,      // SystemClock.elapsedRealtime() à l'envoi, pour le compteur de secondes
-    val preview: ImageBitmap? = null,  // image en cours de création (creer_image) : elle se précise à chaque étape
-    val previewNote: String? = null,   // « étape 3/8 », « Préparation du modèle d'image… »
+    val gen: ImageGen? = null,  // image en cours de création (creer_image)
 )
 
 /** Pièce jointe en attente : une image préparée (bytes), ou une vidéo lue directement depuis le téléphone (video). */
@@ -425,17 +427,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val steps = mutableListOf<String>()
                 val actions = mutableListOf<PhoneAction>()
-                var preview: ImageBitmap? = null
-                var previewNote: String? = null
+                var gen: ImageGen? = null
+                var genPath = ""  // image finie : l'aperçu reste jusqu'à ce qu'elle arrive dans le texte
                 api.send(prefs.conversation, body).collect { ev ->
                     when {
                         ev.has("image_preview") -> ev.getJSONObject("image_preview").let { p ->
-                            p.optString("status").takeIf { it.isNotEmpty() }?.let { previewNote = it }
-                            p.optString("data").substringAfter("base64,", "").takeIf { it.isNotEmpty() }?.let { b64 ->
-                                runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull()
-                                    ?.let { fr.maison.assistant.ui.WebImages.decode(it) }?.let { preview = it }
-                                previewNote = "étape ${p.optInt("step")}/${p.optInt("steps")}"
+                            var g = gen ?: ImageGen("")
+                            if (p.optInt("w") > 0 && p.optInt("h") > 0) g = g.copy(ratio = p.optInt("w").toFloat() / p.optInt("h"))
+                            p.optString("status").takeIf { it.isNotEmpty() }?.let {
+                                g = g.copy(note = it, progress = if (it == "Finition…") 0.98f else g.progress)
                             }
+                            p.optString("data").substringAfter("base64,", "").takeIf { it.isNotEmpty() }?.let { b64 ->
+                                val bmp = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull()
+                                    ?.let { fr.maison.assistant.ui.WebImages.decode(it) }
+                                val step = p.optInt("step"); val n = p.optInt("steps", 8)
+                                g = g.copy(note = "Dessin en cours · étape $step/$n", preview = bmp ?: g.preview, progress = step / (n + 1f))
+                            }
+                            gen = g
                         }
                         ev.has("content") -> { reply += ev.getString("content"); voice?.feed(reply) }
                         ev.has("content_reset") -> { reply = ev.getString("content_reset"); voice?.feed(reply) }
@@ -447,9 +455,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         ev.has("thinking") -> { phase("Réflexion"); total = 0 }
                         ev.has("tool") -> {
                             steps.add(stepLabel(ev.getJSONObject("tool")))
+                            gen = if (ev.getJSONObject("tool").optString("name") == "creer_image") ImageGen("Chargement du modèle…") else null
+                            genPath = ""
                             phases.clear(); from.clear(); read.clear(); guessed = false; total = 0
                         }
-                        ev.has("tool_done") -> phase("Lecture des résultats", guess = true)
+                        ev.has("tool_done") -> {
+                            ev.optJSONObject("tool_done")?.takeIf { it.optString("name") == "creer_image" }?.let {
+                                genPath = it.optString("image")
+                                if (genPath.isEmpty()) gen = null
+                            }
+                            phase("Lecture des résultats", guess = true)
+                        }
                         ev.has("phone") -> ev.getJSONObject("phone").let { actions.add(PhoneAction(it.getString("name"), it)) }
                         ev.has("phone_query") -> {
                             // Le serveur attend le résultat (notifications, musique…) avant de continuer la réponse.
@@ -514,11 +530,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         ev.has("error") -> throw ApiError(ev.getString("error"))
                     }
+                    if (ev.optBoolean("done") || (genPath.isNotEmpty() && reply.contains(genPath))) gen = null
                     if (ev.optBoolean("done")) review = ev.optInt("memory_review", 0)
                     val stats = if (ev.optBoolean("done")) {
                         "${ev.optDouble("seconds", 0.0)} s · ${ev.optInt("tokens")} tokens · ${ev.optDouble("tok_s", 0.0)} tok/s"
                     } else messages[index].stats
-                    messages[index] = messages[index].copy(text = reply, steps = steps.toList(), stats = stats, preview = preview, previewNote = previewNote,
+                    messages[index] = messages[index].copy(text = reply, steps = steps.toList(), stats = stats, gen = gen,
                         pending = !ev.optBoolean("done"), actions = actions.toList(), phases = shownPhases(), reading = reading())
                 }
                 voice?.finish(reply)
