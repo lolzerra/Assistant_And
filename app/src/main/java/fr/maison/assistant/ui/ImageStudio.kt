@@ -60,6 +60,7 @@ import androidx.compose.ui.window.DialogProperties
 import fr.maison.assistant.Api
 import fr.maison.assistant.ChatViewModel
 import fr.maison.assistant.ImageGen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -87,14 +88,16 @@ fun ImageStudio(vm: ChatViewModel, onDismiss: () -> Unit) {
             job = j
             if (l != null) images = l
             j?.error?.let { error = it }
-        }.onFailure { if (list) error = it.message ?: "Erreur" }
+        }.onFailure {
+            if (it is CancellationException) throw it  // suivi arrêté par l'écran lui-même : ce n'est pas une erreur
+            if (list) error = it.message ?: "Erreur"
+        }
     }
 
-    LaunchedEffect(Unit) { refresh(true) }
+    // Relancé quand une création commence ou se termine : suivi chaque seconde, puis galerie rechargée (aussi à l'ouverture).
     LaunchedEffect(running) {
-        if (!running) return@LaunchedEffect
-        while (job?.running == true) { delay(1000); refresh(false) }
-        refresh(true)
+        if (running) while (true) { delay(1000); refresh(false) }
+        else refresh(true)
     }
 
     fun create() {
