@@ -277,6 +277,7 @@ internal fun Bubble(vm: ChatViewModel, m: Msg) {
             }
             // Conversation Instagram : comme une messagerie, le message arrive entier.
             val chatting = vm.inInstagram && m.pending && m.actions.isEmpty()
+            m.ready.forEach { RichText(vm, it) }  // images déjà finies : elles restent pendant que les suivantes se dessinent
             m.gen?.takeIf { m.pending }?.let { ImageProgress(it) }
             if (chatting) InstaWaiting(m) else if (m.text.isEmpty() && m.pending && m.gen == null) Waiting(m)
             if (!chatting) RichText(vm, m.text)

@@ -36,6 +36,7 @@ data class Msg(
     val reading: String? = null,  // « 18 400 / 42 750 tokens lus » (llama.cpp) pendant l'étape en cours
     val started: Long = 0L,      // SystemClock.elapsedRealtime() à l'envoi, pour le compteur de secondes
     val gen: ImageGen? = null,  // image en cours de création (creer_image)
+    val ready: List<String> = emptyList(),  // images finies (lignes markdown), pas encore dans le texte
 )
 
 /** Pièce jointe en attente : une image préparée (bytes), ou une vidéo lue directement depuis le téléphone (video). */
@@ -428,7 +429,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val steps = mutableListOf<String>()
                 val actions = mutableListOf<PhoneAction>()
                 var gen: ImageGen? = null
-                var genPath = ""  // image finie : l'aperçu reste jusqu'à ce qu'elle arrive dans le texte
+                val ready = mutableListOf<Pair<String, String>>()  // images finies : chemin, ligne markdown
                 api.send(prefs.conversation, body).collect { ev ->
                     when {
                         ev.has("image_preview") -> ev.getJSONObject("image_preview").let { p ->
@@ -456,13 +457,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         ev.has("tool") -> {
                             steps.add(stepLabel(ev.getJSONObject("tool")))
                             gen = if (ev.getJSONObject("tool").optString("name") == "creer_image") ImageGen("Chargement du modèle…") else null
-                            genPath = ""
                             phases.clear(); from.clear(); read.clear(); guessed = false; total = 0
                         }
                         ev.has("tool_done") -> {
                             ev.optJSONObject("tool_done")?.takeIf { it.optString("name") == "creer_image" }?.let {
-                                genPath = it.optString("image")
-                                if (genPath.isEmpty()) gen = null
+                                gen = null
+                                val path = it.optString("image")
+                                val title = it.optString("titre").replace("[", "").replace("]", "")
+                                if (path.isNotEmpty()) ready.add(path to "![$title]($path)")
                             }
                             phase("Lecture des résultats", guess = true)
                         }
@@ -530,12 +532,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         ev.has("error") -> throw ApiError(ev.getString("error"))
                     }
-                    if (ev.optBoolean("done") || (genPath.isNotEmpty() && reply.contains(genPath))) gen = null
+                    if (ev.optBoolean("done")) gen = null
                     if (ev.optBoolean("done")) review = ev.optInt("memory_review", 0)
                     val stats = if (ev.optBoolean("done")) {
                         "${ev.optDouble("seconds", 0.0)} s · ${ev.optInt("tokens")} tokens · ${ev.optDouble("tok_s", 0.0)} tok/s"
                     } else messages[index].stats
-                    messages[index] = messages[index].copy(text = reply, steps = steps.toList(), stats = stats, gen = gen,
+                    messages[index] = messages[index].copy(text = reply, steps = steps.toList(), stats = stats, gen = gen, ready = ready.filter { it.first !in reply }.map { it.second },
                         pending = !ev.optBoolean("done"), actions = actions.toList(), phases = shownPhases(), reading = reading())
                 }
                 voice?.finish(reply)
