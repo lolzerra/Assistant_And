@@ -608,6 +608,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         "image_search" -> "🖼️ Images : ${tool.optString("query")}"
         "courbe_bourse" -> "📈 Graphique : ${tool.optString("symboles")}"
         "creer_image" -> "🎨 Image : ${tool.optString("titre")}"
+        "commentaires_instagram" -> "💬 Commentaires Instagram"
         "schema" -> "🧩 Schéma : ${tool.optString("titre").ifBlank { tool.optString("type") }}"
         "fetch_page" -> "📄 Page lue : " + (runCatching { java.net.URI(tool.optString("url")).host?.removePrefix("www.") }.getOrNull() ?: "page web")
         "ha_appareils" -> "🏠 Appareils" + tool.optString("recherche").let { if (it.isBlank()) "" else " : $it" }
