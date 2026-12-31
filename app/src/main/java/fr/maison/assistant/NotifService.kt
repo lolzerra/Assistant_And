@@ -3,6 +3,10 @@ package fr.maison.assistant
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
@@ -19,10 +23,12 @@ import java.util.Locale
 class NotifService : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
+        Journal.log("notifications : service relié")
     }
 
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
+        Journal.log("notifications : service débranché")
     }
 
     companion object {
@@ -35,6 +41,39 @@ class NotifService : NotificationListenerService() {
         fun enabled(context: Context) = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
 
         fun component(context: Context) = ComponentName(context, NotifService::class.java)
+
+        /** Après un démarrage ou une mise à jour, Android ne relie pas toujours le service, même autorisé : on le demande. */
+        fun check(context: Context) {
+            val app = context.applicationContext
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (instance == null && enabled(app)) Thread { ensure(app) }.start()
+            }, 5000)
+        }
+
+        /** Relie le service s'il est autorisé mais débranché, et attend quelques secondes. Jamais sur le fil principal. */
+        @Synchronized
+        fun ensure(context: Context): NotifService? {
+            instance?.let { return it }
+            if (!enabled(context)) return null
+            val component = component(context)
+            runCatching {
+                // Android ignore la demande de liaison s'il croit le service déjà actif : on le débranche d'abord.
+                if (Build.VERSION.SDK_INT >= 34) {
+                    requestUnbind(component)
+                    Thread.sleep(300)
+                }
+                requestRebind(component)
+            }.onFailure { Journal.log("notifications : liaison refusée (${it.message})") }
+            val end = SystemClock.uptimeMillis() + 4000
+            while (instance == null && SystemClock.uptimeMillis() < end) Thread.sleep(50)
+            Journal.log("notifications : autorisées mais débranchées, liaison ${if (instance != null) "rétablie" else "échouée"}")
+            return instance
+        }
+
+        /** Ce que l'utilisateur doit faire quand le service manque : autorisation absente, ou donnée mais sans effet. */
+        fun problem(context: Context) =
+            if (enabled(context)) "Accès aux notifications autorisé mais débranché par Android : désactive puis réactive-le dans ⚙ Réglages → Autorisations"
+            else "Autorise l'accès aux notifications : ⚙ Réglages → Autorisations"
 
         private fun plain(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 
@@ -68,7 +107,7 @@ class NotifService : NotificationListenerService() {
 
         /** Texte donné au modèle : une notification par bloc, les plus récentes d'abord. */
         fun list(context: Context, filter: String, max: Int): String {
-            val service = instance ?: return "Erreur : accès aux notifications non autorisé (⚙ Réglages → Autorisations)."
+            val service = ensure(context) ?: return "Erreur : ${problem(context)}."
             val wanted = plain(filter.trim())
             val time = SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE)
             val found = service.activeNotifications.orEmpty()

@@ -176,7 +176,7 @@ object PhoneActions {
         when (a.name) {
             "telephone_notifications" -> {
                 val text = NotifService.list(context, a.arg("appli"), a.args.optInt("nombre", 10).takeIf { it > 0 } ?: 10)
-                text to if (text.startsWith("Erreur")) "⚠ Autorise l'accès aux notifications : ⚙ Réglages → Autorisations"
+                text to if (text.startsWith("Erreur")) "⚠ ${NotifService.problem(context)}"
                 else "🔔 Notifications lues"
             }
             "telephone_media" -> media(context, a.arg("action"), a.args.optInt("volume", -1)).let { it to "🎵 $it" }
@@ -240,8 +240,8 @@ object PhoneActions {
         val nm = context.getSystemService(NotificationManager::class.java)
         when {
             nm.isNotificationPolicyAccessGranted -> nm.setInterruptionFilter(filter)
-            NotifService.instance != null -> NotifService.instance!!.requestInterruptionFilter(filter)
-            else -> return "⚠ Autorise l'accès aux notifications : ⚙ Réglages → Autorisations"
+            else -> NotifService.ensure(context)?.requestInterruptionFilter(filter)
+                ?: return "⚠ ${NotifService.problem(context)}"
         }
         return if (on) "🔕 Ne pas déranger activé ✓" else "🔔 Ne pas déranger coupé ✓"
     }
@@ -301,7 +301,7 @@ object PhoneActions {
 
     fun reply(context: Context, a: PhoneAction): String {
         val sbn = NotifService.findReplyable(context, a.arg("notification"))
-            ?: return if (NotifService.instance == null) "⚠ Autorise l'accès aux notifications : ⚙ Réglages → Autorisations"
+            ?: return if (NotifService.instance == null) "⚠ ${NotifService.problem(context)}"
             else "⚠ La notification n'est plus là : réponds depuis l'appli"
         val action = NotifService.replyAction(sbn.notification) ?: return "⚠ Pas de bouton Répondre"
         val intent = Intent()
