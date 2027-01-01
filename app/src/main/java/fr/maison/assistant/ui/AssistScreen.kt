@@ -257,7 +257,7 @@ private fun Visualizer(vm: ChatViewModel) {
 private fun KeyboardBar(vm: ChatViewModel, onMic: () -> Unit, onVoice: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom) {
         ImageMenu(vm)
-        OutlinedTextField(vm.input, { vm.input = it }, Modifier.weight(1f), maxLines = 4, placeholder = { Text("Message") })
+        OutlinedTextField(vm.input, { vm.input = it }, Modifier.weight(1f), maxLines = 4, keyboardOptions = Sentences, placeholder = { Text("Message") })
         when {
             vm.busy -> IconButton(onClick = vm::stop) { Icon(Icons.Default.Stop, "Arrêter") }
             vm.input.isBlank() && vm.attachments.isEmpty() -> IconButton(onClick = { onVoice(); onMic() }) { Icon(Icons.Default.Mic, "Parler") }

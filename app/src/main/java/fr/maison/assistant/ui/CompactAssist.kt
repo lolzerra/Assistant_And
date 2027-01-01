@@ -549,7 +549,7 @@ private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, b
                 Bubble(c.question, Modifier.padding(start = if (right) 40.dp else 0.dp, end = if (right) 0.dp else 40.dp)
                     .heightIn(max = fiveLines)) {
                     Box(Modifier.verticalScroll(rememberScrollState())) {
-                        Text(question?.text.orEmpty(), color = c.text, fontSize = 15.sp)
+                        SelectableOn(c.text) { Text(question?.text.orEmpty(), color = c.text, fontSize = 15.sp) }
                     }
                 }
                 Bubble(c.answer, Modifier.fillMaxWidth().weight(1f, fill = false)) {
@@ -557,8 +557,10 @@ private fun Conversation(vm: ChatViewModel, exchange: Boolean, right: Boolean, b
                 }
             } else if (exchange) {
                 Bubble(c.question, Modifier.padding(start = if (right) 40.dp else 0.dp, end = if (right) 0.dp else 40.dp)) {
-                    Text(if (vm.transcribing) "…" else question?.text.orEmpty(), color = c.text, fontSize = 15.sp,
-                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    SelectableOn(c.text) {
+                        Text(if (vm.transcribing) "…" else question?.text.orEmpty(), color = c.text, fontSize = 15.sp,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 // Appui sur une réponse coupée : grande vue. Sinon l'appui masque la conversation, comme ailleurs.
                 // Boule bleue en haut à gauche : elle envoie des particules qui forment les mots, tant que la réponse s'écrit.
@@ -624,6 +626,7 @@ private fun AnswerContent(vm: ChatViewModel, answer: Msg?, full: Boolean, stream
                 a.status?.let { Text(it, fontSize = 13.sp, color = if (it.startsWith("⚠")) c.error else c.soft) }
             }
             answer.error?.let { Text("⚠ $it", color = c.error, fontSize = 13.sp) }
+            RetryButton(vm, answer)
         }
     }
 }

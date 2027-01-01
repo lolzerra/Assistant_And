@@ -36,7 +36,14 @@ data class Msg(
     val reading: String? = null,  // « 18 400 / 42 750 tokens lus » (llama.cpp) pendant l'étape en cours
     val started: Long = 0L,      // SystemClock.elapsedRealtime() à l'envoi, pour le compteur de secondes
     val gen: ImageGen? = null,  // image en cours de création (creer_image)
+    val retry: Outgoing? = null,  // envoi ou réponse en échec : bouton « Réessayer »
 )
+
+/** Message parti, gardé pour pouvoir le renvoyer. [id] : le site reconnaît un nouvel essai et remplace l'ancien. */
+class Outgoing(val text: String, val files: List<Attachment>, val note: String?, val fromVoice: Boolean,
+               val id: String = java.util.UUID.randomUUID().toString()) {
+    var uploaded: List<Int>? = null  // pièces jointes déjà sur le site
+}
 
 /** Pièce jointe en attente : une image préparée (bytes), ou une vidéo lue directement depuis le téléphone (video). */
 class Attachment(val label: String, val bytes: ByteArray, val video: Uri? = null, videoThumb: ImageBitmap? = null,
@@ -141,7 +148,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     Reels.pending.removeAll { p -> p.done && list.any { m -> p.media.any { it in m.images } } }
                     checkModel(list.lastOrNull { it.role == "assistant" && it.model.isNotBlank() }?.model)
                 }
-                .onFailure { prefs.conversation = 0 } // conversation supprimée sur le site : on repart de zéro
+                .onFailure {
+                    // Supprimée sur le site : on repart de zéro. Simple panne de connexion : on garde la conversation.
+                    if (it.message?.contains("introuvable") == true) prefs.conversation = 0
+                    else notice = "Conversation non chargée : ${failure(it)}"
+                }
         }
     }
 
@@ -369,6 +380,29 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         playNote = null
         input = ""
         attachments.clear()
+        dispatch(Outgoing(text, files, note, fromVoice))
+    }
+
+    /** Bouton « Réessayer » sous un message en échec : le même message repart à la fin de la conversation. */
+    fun retry(m: Msg) {
+        val out = m.retry ?: return
+        if (busy) return
+        val i = messages.indexOfFirst { it === m }
+        if (i < 0) return
+        messages.removeAt(i)
+        if (i > 0 && messages[i - 1].user) messages.removeAt(i - 1)
+        dispatch(out)
+    }
+
+    /** Erreur en clair : le détail technique d'une coupure réseau n'aide pas. */
+    private fun failure(e: Throwable) =
+        if (e is java.io.IOException && e !is ApiError) "serveur injoignable, vérifie ta connexion" else e.message ?: "Erreur"
+
+    private fun dispatch(out: Outgoing) {
+        val text = out.text
+        val files = out.files
+        val note = out.note
+        val fromVoice = out.fromVoice
         notice = null
         speaker.stop()
         ControlService.stopped = false  // nouvelle demande : le contrôle du téléphone est de nouveau permis
@@ -389,11 +423,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     messages[index] = messages[index].copy(phases = listOf("Envoi de la vidéo"))
                 }
                 val app = getApplication<Application>()
-                val ids = files.mapIndexed { i, a ->
+                val ids = out.uploaded ?: files.mapIndexed { i, a ->
                     if (a.video != null) api.uploadVideo(app, "video-${i + 1}.${Videos.extension(app, a.video)}", a.video, a.side, a.fps)
                     else api.uploadImage("${a.label.lowercase()}-${i + 1}.jpg", a.bytes)
-                }
+                }.also { out.uploaded = it }
                 val body = JSONObject()
+                    .put("client_id", out.id)
                     .put("content", if (note != null) "($note)\n\n$text" else text)
                     .put("attachments", JSONArray(ids))
                     .put("model", prefs.model)
@@ -559,11 +594,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (review > 0) watchMemory(review, messages[index])
             } catch (e: kotlinx.coroutines.CancellationException) {
                 speaker.stop()
-                messages[index] = messages[index].copy(pending = false, error = "Arrêté")
+                messages[index] = messages[index].copy(pending = false, error = "Arrêté", retry = out.takeIf { reply.isBlank() })
             } catch (e: Exception) {
                 voice?.finish(reply)
                 if (e.message?.contains("Conversation introuvable") == true) prefs.conversation = 0
-                messages[index] = messages[index].copy(text = reply, pending = false, error = e.message ?: "Erreur")
+                if (e.message?.contains("Fichier joint introuvable") == true) out.uploaded = null  // expiré sur le site : renvoyé au prochain essai
+                messages[index] = messages[index].copy(text = reply, pending = false, retry = out,
+                    error = if (reply.isBlank()) "Pas de réponse : ${failure(e)}" else "Réponse interrompue : ${failure(e)}")
             } finally {
                 ControlService.finish()  // curseur et bouton « Arrêter » disparaissent avec la fin de la réponse
                 busy = false

@@ -206,7 +206,7 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit, hasMicPermission: () -
                 }
                 OutlinedTextField(
                     value = vm.input, onValueChange = { vm.input = it },
-                    modifier = Modifier.weight(1f), maxLines = 6,
+                    modifier = Modifier.weight(1f), maxLines = 6, keyboardOptions = Sentences,
                     placeholder = { Text(if (vm.transcribing) "Transcription…" else "Message") },
                 )
                 Spacer(Modifier.width(4.dp))
@@ -252,7 +252,7 @@ internal fun Bubble(vm: ChatViewModel, m: Msg) {
             ReelCard(vm, m, m.imageIds)
         } else if (m.user) {
             Column(Modifier.widthIn(max = 320.dp).background(colors.primary, RoundedCornerShape(14.dp)).padding(10.dp)) {
-                if (m.text.isNotEmpty()) Text(m.text, color = colors.onPrimary)
+                if (m.text.isNotEmpty()) SelectableOn(colors.onPrimary) { Text(m.text, color = colors.onPrimary) }
                 if (m.thumbs.isNotEmpty() || m.imageIds.isNotEmpty()) {
                     Row(Modifier.padding(top = if (m.text.isNotEmpty()) 6.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         m.thumbs.forEach { Thumb(it, 64.dp) }
@@ -277,6 +277,7 @@ internal fun Bubble(vm: ChatViewModel, m: Msg) {
             m.gen?.takeIf { m.pending }?.let { ImageProgress(it) }
             m.actions.forEach { PhoneCard(it) }
             m.error?.let { Text("⚠ $it", color = colors.error, fontSize = 13.sp) }
+            RetryButton(vm, m)
             m.memory?.let { Text(it, color = colors.onSurfaceVariant, fontSize = 12.sp) }
             m.stats?.let { Text(it, color = colors.onSurfaceVariant, fontSize = 11.sp) }
         }

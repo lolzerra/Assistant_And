@@ -160,7 +160,7 @@ private fun MemoryDialog(vm: ChatViewModel, onDismiss: () -> Unit) {
                 OutlinedTextField(addingTitle, { addingTitle = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text("Titre du nouveau souvenir") })
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(adding, { adding = it.take(300) }, Modifier.weight(1f), label = { Text("Description") })
+                    OutlinedTextField(adding, { adding = it.take(300) }, Modifier.weight(1f), keyboardOptions = Sentences, label = { Text("Description") })
                     TextButton(enabled = adding.isNotBlank(), onClick = {
                         val title = addingTitle.trim()
                         val text = adding.trim()
@@ -203,7 +203,7 @@ private fun MemoryDialog(vm: ChatViewModel, onDismiss: () -> Unit) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(title, { title = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Titre") })
-                    OutlinedTextField(text, { text = it.take(300) }, Modifier.fillMaxWidth(), minLines = 3, label = { Text("Description") })
+                    OutlinedTextField(text, { text = it.take(300) }, Modifier.fillMaxWidth(), minLines = 3, keyboardOptions = Sentences, label = { Text("Description") })
                 }
             },
             confirmButton = {
@@ -243,7 +243,7 @@ private fun ControlTipAdd(onAdd: (pkg: String, app: String, title: String, text:
     }
     OutlinedTextField(title, { title = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true,
         label = { Text("Titre, ex. « Ouvrir une conversation »") })
-    OutlinedTextField(text, { text = it.take(300) }, Modifier.fillMaxWidth(), minLines = 2,
+    OutlinedTextField(text, { text = it.take(300) }, Modifier.fillMaxWidth(), minLines = 2, keyboardOptions = Sentences,
         label = { Text("Description, ex. « Appuyer sur le nom de la personne »") })
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         TextButton(onClick = { open = false; title = ""; text = "" }) { Text("Annuler") }

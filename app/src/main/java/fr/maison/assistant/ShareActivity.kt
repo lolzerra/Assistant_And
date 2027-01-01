@@ -93,7 +93,7 @@ class ShareActivity : ComponentActivity() {
                             Text("🎬 Envoyer à Fillipe", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             error?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp) }
                             if (problem == null) {
-                                OutlinedTextField(caption, { caption = it.take(2000) }, Modifier.fillMaxWidth(), maxLines = 4,
+                                OutlinedTextField(caption, { caption = it.take(2000) }, Modifier.fillMaxWidth(), maxLines = 4, keyboardOptions = fr.maison.assistant.ui.Sentences,
                                     label = { Text("Ajouter un mot (facultatif)") })
                                 if (video == null && ControlService.enabled()) FilterChip(selected = onScreen, onClick = { onScreen = !onScreen },
                                     label = { Text("Compte privé : regarder sur mon écran") })

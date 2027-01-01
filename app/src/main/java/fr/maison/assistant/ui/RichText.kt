@@ -41,16 +41,16 @@ import kotlinx.coroutines.withContext
 fun RichText(vm: ChatViewModel, text: String) {
     val colors = MaterialTheme.colorScheme
     val parts = WebImages.split(text)
-    Column {
+    SelectionContainer { Column {
         parts.forEach { part ->
             when (part) {
                 is WebImages.Part.Picture -> WebImage(vm, part.path, part.alt)
                 is WebImages.Part.Chart -> StockChart(vm, part.id, part.alt)
                 is WebImages.Part.Prose -> if (part.text.isNotBlank())
-                    SelectionContainer { Text(Markdown.render(part.text.trim('\n')), color = colors.onBackground) }
+                    Text(Markdown.render(part.text.trim('\n')), color = colors.onBackground)
             }
         }
-    }
+    } }
 }
 
 @Composable

@@ -140,7 +140,7 @@ fun ImageStudio(vm: ChatViewModel, onDismiss: () -> Unit) {
                     contentPadding = PaddingValues(bottom = 90.dp)) {  // sur certains téléphones, le bas de la fenêtre dépasse de l'écran
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(prompt, { prompt = it.take(1000) }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6,
+                            OutlinedTextField(prompt, { prompt = it.take(1000) }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, keyboardOptions = Sentences,
                                 label = { Text("Décris l'image") }, placeholder = { Text("Un phare dans la tempête, style aquarelle") })
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("carre" to "Carré", "portrait" to "Portrait", "paysage" to "Paysage", "" to "Autre").forEach { (key, name) ->

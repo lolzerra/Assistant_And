@@ -372,7 +372,7 @@ private fun AccountTab(vm: ChatViewModel, loggedIn: Boolean, setLoggedIn: (Boole
     }
 
     Section("Consignes")
-    OutlinedTextField(instructions, { instructions = it; p.instructions = it }, Modifier.fillMaxWidth(), minLines = 4,
+    OutlinedTextField(instructions, { instructions = it; p.instructions = it }, Modifier.fillMaxWidth(), minLines = 4, keyboardOptions = Sentences,
         label = { Text("Personnalité, style, longueur…") })
 
     Section("Mises à jour")

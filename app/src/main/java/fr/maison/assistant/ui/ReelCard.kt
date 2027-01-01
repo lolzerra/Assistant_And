@@ -96,8 +96,8 @@ internal fun ReelCard(vm: ChatViewModel, m: Msg, media: List<Int>) {
                 }
             } else Slide(vm, media.firstOrNull(), open.fillMaxWidth().aspectRatio(if (reel) 9f / 16f else 4f / 5f), play = reel && link.isNotEmpty())
         }
-        if (caption.isNotEmpty()) Text(caption, color = colors.onPrimary,
-            modifier = Modifier.widthIn(max = 320.dp).background(colors.primary, RoundedCornerShape(14.dp)).padding(10.dp))
+        if (caption.isNotEmpty()) SelectableOn(colors.onPrimary) { Text(caption, color = colors.onPrimary,
+            modifier = Modifier.widthIn(max = 320.dp).background(colors.primary, RoundedCornerShape(14.dp)).padding(10.dp)) }
     }
 }
 
