@@ -253,6 +253,7 @@ internal fun Bubble(vm: ChatViewModel, m: Msg) {
         } else if (m.user) {
             Column(Modifier.widthIn(max = 320.dp).background(colors.primary, RoundedCornerShape(14.dp)).padding(10.dp)) {
                 if (m.text.isNotEmpty()) SelectableOn(colors.onPrimary) { Text(m.text, color = colors.onPrimary) }
+                m.docs.forEach { Text("📄 $it", color = colors.onPrimary, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
                 if (m.thumbs.isNotEmpty() || m.imageIds.isNotEmpty()) {
                     Row(Modifier.padding(top = if (m.text.isNotEmpty()) 6.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         m.thumbs.forEach { Thumb(it, 64.dp) }

@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -26,6 +27,7 @@ data class Msg(
     val steps: List<String> = emptyList(),
     val thumbs: List<ImageBitmap> = emptyList(),  // images envoyées depuis le téléphone
     val imageIds: List<Int> = emptyList(),       // images d'un message rechargé depuis le serveur
+    val docs: List<String> = emptyList(),  // noms des documents joints (PDF, Word…)
     val author: String = "",  // réel Instagram : compte qui l'a publié
     val error: String? = null,
     val stats: String? = null,
@@ -41,14 +43,16 @@ data class Msg(
 
 /** Message parti, gardé pour pouvoir le renvoyer. [id] : le site reconnaît un nouvel essai et remplace l'ancien. */
 class Outgoing(val text: String, val files: List<Attachment>, val note: String?, val fromVoice: Boolean,
+               val web: Boolean = false,  // page partagée : la recherche web est permise même si le réglage est coupé
+               var toSite: Boolean = false,  // nouvelle conversation à montrer aussi sur le site
                val id: String = java.util.UUID.randomUUID().toString()) {
     var uploaded: List<Int>? = null  // pièces jointes déjà sur le site
 }
 
 /** Pièce jointe en attente : une image préparée (bytes), ou une vidéo lue directement depuis le téléphone (video). */
 class Attachment(val label: String, val bytes: ByteArray, val video: Uri? = null, videoThumb: ImageBitmap? = null,
-                 val source: Videos.Source? = null) {
-    val thumb: ImageBitmap? = if (video != null) videoThumb else Images.thumb(bytes)
+                 val source: Videos.Source? = null, val name: String? = null) {  // name : document (PDF, Word, texte…)
+    val thumb: ImageBitmap? = if (video != null) videoThumb else if (name != null) null else Images.thumb(bytes)
     /** Vidéo : qualité (plus grand côté, px) et images par seconde lues par le modèle, réglables avant l'envoi. */
     var side by androidx.compose.runtime.mutableIntStateOf(Videos.DEFAULT_SIDE)
     var fps by androidx.compose.runtime.mutableIntStateOf(Videos.DEFAULT_FPS)
@@ -134,17 +138,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (prefs.conversation == 0) newConversation() else loadConversation()
     }
 
+    private var loading: Job? = null
+
     fun loadConversation() {
         val cid = prefs.conversation
         if (!prefs.loggedIn || cid == 0) return
-        viewModelScope.launch {
+        loading = viewModelScope.launch {
             runCatching { api.messages(cid) }
                 .onSuccess { list ->
                     if (prefs.conversation != cid) return@onSuccess // nouvelle conversation entre-temps
+                    if (busy) return@onSuccess // un message vient de partir : la liste affichée est la bonne
                     shown = cid
                     refreshInstagram()
                     messages.clear()
-                    list.forEach { m -> messages.add(Msg(user = m.role == "user", text = m.text, imageIds = m.images, author = m.author)) }
+                    list.forEach { m -> messages.add(Msg(user = m.role == "user", text = m.text, imageIds = m.images, docs = m.docs, author = m.author)) }
                     Reels.pending.removeAll { p -> p.done && list.any { m -> p.media.any { it in m.images } } }
                     checkModel(list.lastOrNull { it.role == "assistant" && it.model.isNotBlank() }?.model)
                 }
@@ -212,6 +219,35 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         refreshInstagram()
         shown = 0
         loadConversation()
+    }
+
+    /** Augmente à chaque partage reçu : ferme les réglages s'ils étaient ouverts. */
+    var sharedCount by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    /** « Partager → Fillipe » : ouvre la conversation choisie, puis y envoie le contenu. */
+    fun openShared() {
+        val s = Shared.take() ?: return
+        sharedCount++
+        viewModelScope.launch {
+            if (busy) {
+                notice = "Ton partage part dès que cette réponse est finie"
+                androidx.compose.runtime.snapshotFlow { busy }.first { !it }
+            }
+            if (s.where == Shared.Where.EXISTING) {
+                messages.clear()
+                openConversation(s.conversation)
+                while (true) { val job = loading; job?.join(); if (job === loading) break }  // un rechargement a pu suivre
+                if (shown != s.conversation || busy) {
+                    // Rien n'est perdu : le contenu attend dans la zone de saisie.
+                    input = s.text
+                    attachments.addAll(s.files)
+                    notice = "Conversation non ouverte : ton partage est prêt, appuie sur Envoyer"
+                    return@launch
+                }
+            } else newConversation()
+            dispatch(Outgoing(s.text, s.files, null, false, web = s.web, toSite = s.where == Shared.Where.GLOBAL))
+        }
     }
 
     /** La conversation telle qu'affichée, en texte simple, pour la fenêtre de partage. */
@@ -407,7 +443,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         speaker.stop()
         ControlService.stopped = false  // nouvelle demande : le contrôle du téléphone est de nouveau permis
         busy = true
-        messages.add(Msg(user = true, text = text, thumbs = files.mapNotNull { it.thumb }))
+        messages.add(Msg(user = true, text = text, thumbs = files.mapNotNull { it.thumb }, docs = files.mapNotNull { it.name }))
         messages.add(Msg(user = false, text = "", pending = true, phases = listOf("Lecture de la conversation"),
             started = android.os.SystemClock.elapsedRealtime()))
         val index = messages.lastIndex
@@ -418,6 +454,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 if (prefs.conversation == 0) prefs.conversation = api.newConversation(prefs.model)
                 shown = prefs.conversation
+                if (out.toSite) { api.save(prefs.conversation, "site"); out.toSite = false }
                 if (files.any { it.video != null }) {
                     // Envoi puis réduction de la vidéo par le site : peut prendre un moment.
                     messages[index] = messages[index].copy(phases = listOf("Envoi de la vidéo"))
@@ -425,6 +462,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val app = getApplication<Application>()
                 val ids = out.uploaded ?: files.mapIndexed { i, a ->
                     if (a.video != null) api.uploadVideo(app, "video-${i + 1}.${Videos.extension(app, a.video)}", a.video, a.side, a.fps)
+                    else if (a.name != null) api.uploadDocument(a.name, a.bytes)
                     else api.uploadImage("${a.label.lowercase()}-${i + 1}.jpg", a.bytes)
                 }.also { out.uploaded = it }
                 val body = JSONObject()
@@ -433,7 +471,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     .put("attachments", JSONArray(ids))
                     .put("model", prefs.model)
                     .put("think_level", if (prefs.think) 2 else 0)
-                    .put("web", prefs.web)
+                    .put("web", prefs.web || out.web)
                     .put("label", "Assistant")
                     .put("instructions", prefs.instructions)
                 var review = 0

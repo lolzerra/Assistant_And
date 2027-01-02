@@ -1,8 +1,8 @@
 package fr.maison.assistant
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
+import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
@@ -38,24 +38,48 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.RadioButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.delay
 import java.io.File
 
-/** Petite fenêtre ouverte par « Partager → Fillipe » : un mot facultatif, puis l'envoi. */
+/**
+ * Petite fenêtre ouverte par « Partager → Fillipe » : un mot facultatif, puis l'envoi. Une publication Instagram part dans la
+ * conversation Instagram ; tout le reste (page web, texte, photos, vidéos, documents) dans la conversation choisie ici.
+ */
 class ShareActivity : ComponentActivity() {
+    private enum class Target { EPHEMERAL, GLOBAL, EXISTING, INSTAGRAM }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = Prefs(this)
-        @Suppress("DEPRECATION")
-        val video = (intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri)?.takeIf { Videos.isVideo(this, it) }
-        val link = Reels.link(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+        val shared = Shared.read(this, intent)
+        val video = shared.uris.singleOrNull()?.takeIf { Videos.isVideo(this, it) }
+        val link = Reels.link(shared.text)
+        val reel = video == null && Reels.isInstagram(link)
         val problem = when {
-            intent.action != Intent.ACTION_SEND -> "Rien à envoyer."
+            intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE || shared.isEmpty -> "Rien à envoyer."
             !prefs.loggedIn -> "Connecte-toi d'abord dans l'appli Assistant."
-            video != null -> null
-            !Reels.isInstagram(link) -> "Fillipe attend une publication Instagram ou une vidéo."
             else -> null
         }
-        Journal.log("partage reçu : ${if (video != null) "vidéo" else if (link.isNotEmpty()) "lien" else "autre"}${problem?.let { " → refusé" }.orEmpty()}")
+        val kind = when { reel -> "Instagram"; video != null -> "vidéo"; shared.uris.isNotEmpty() -> "${shared.uris.size} fichier(s)"; shared.isLink -> "lien"; else -> "texte" }
+        Journal.log("partage reçu : $kind${problem?.let { " → refusé" }.orEmpty()}")
         setContent {
             MaterialTheme(colorScheme = MainActivity.Palette) {
                 val scope = rememberCoroutineScope()
@@ -64,7 +88,10 @@ class ShareActivity : ComponentActivity() {
                 var onScreen by remember { mutableStateOf(false) }  // réel privé : regardé sur l'écran
                 var working by remember { mutableStateOf(false) }
                 var error by remember { mutableStateOf(problem) }
-                fun send() {
+                var target by rememberSaveable { mutableStateOf(if (reel) Target.INSTAGRAM else Target.EPHEMERAL) }
+                var chosen by remember { mutableStateOf<Api.Saved?>(null) }
+
+                fun sendToInstagram() {
                     if (video == null) {
                         if (onScreen) {
                             prefs.reelSeconds = seconds
@@ -86,18 +113,49 @@ class ShareActivity : ComponentActivity() {
                             .onFailure { working = false; error = "Vidéo illisible : ${it.message}" }
                     }
                 }
+
+                fun send() {
+                    error = null
+                    if (target == Target.INSTAGRAM) { sendToInstagram(); return }
+                    val where = when (target) {
+                        Target.GLOBAL -> Shared.Where.GLOBAL
+                        Target.EXISTING -> Shared.Where.EXISTING
+                        else -> Shared.Where.EPHEMERAL
+                    }
+                    val said = caption.trim().ifEmpty {
+                        when {
+                            shared.isLink -> "Lis cette page et dis-moi l'essentiel :"
+                            shared.uris.isEmpty() -> "Dis-moi l'essentiel de ce texte :"
+                            shared.uris.all { Shared.isImage(this@ShareActivity, it, intent.type) } -> "Qu'est-ce que tu vois ?"
+                            else -> "Dis-moi l'essentiel."
+                        }
+                    }
+                    working = true
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) { shared.uris.map { Shared.attachment(this@ShareActivity, it, intent.type) } }
+                        }.onSuccess { files ->
+                            Shared.put(Shared.Item(listOf(said, shared.body).filter { it.isNotBlank() }.joinToString("\n\n"), files, where,
+                                chosen?.id ?: 0, web = shared.isLink))
+                            startActivity(Intent(this@ShareActivity, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.EXTRA_SHARED, true))
+                            finish()
+                        }.onFailure { working = false; error = "Envoi impossible : ${it.message}" }
+                    }
+                }
                 Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { finish() }, contentAlignment = Alignment.BottomCenter) {
                     Surface(Modifier.fillMaxWidth().clickable(remember { MutableInteractionSource() }, null) {},
                         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp), color = MaterialTheme.colorScheme.surface) {
-                        Column(Modifier.navigationBarsPadding().imePadding().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("🎬 Envoyer à Fillipe", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Column(Modifier.navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(if (reel) "🎬 Envoyer à Fillipe" else "Envoyer à Fillipe", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             error?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp) }
                             if (problem == null) {
+                                if (!reel) Preview(shared)
                                 OutlinedTextField(caption, { caption = it.take(2000) }, Modifier.fillMaxWidth(), maxLines = 4, keyboardOptions = fr.maison.assistant.ui.Sentences,
                                     label = { Text("Ajouter un mot (facultatif)") })
-                                if (video == null && ControlService.enabled()) FilterChip(selected = onScreen, onClick = { onScreen = !onScreen },
+                                if (reel && ControlService.enabled()) FilterChip(selected = onScreen, onClick = { onScreen = !onScreen },
                                     label = { Text("Compte privé : regarder sur mon écran") })
-                                if (video == null && onScreen) {
+                                if (reel && onScreen) {
                                     Text("Il regarde ton écran, sans le son. Laisse la publication affichée (fais défiler le carrousel) :",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -106,12 +164,90 @@ class ShareActivity : ComponentActivity() {
                                         }
                                     }
                                 }
+                                if (!reel) {
+                                    Choice("💨 Nouvelle conversation éphémère", "Dans l'appli, non enregistrée", target == Target.EPHEMERAL) { target = Target.EPHEMERAL }
+                                    Choice("🌐 Nouvelle conversation globale", "Enregistrée dans l'appli et sur le site", target == Target.GLOBAL) { target = Target.GLOBAL }
+                                    Choice("💬 Conversation existante", chosen?.title ?: "À choisir dans la liste", target == Target.EXISTING) { target = Target.EXISTING }
+                                    if (target == Target.EXISTING) Conversations(prefs, chosen) { chosen = it }
+                                    if (video != null) Choice("🎬 Conversation Instagram", "Il réagit en notification, comme à un réel", target == Target.INSTAGRAM) { target = Target.INSTAGRAM }
+                                }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 TextButton(onClick = { finish() }) { Text(if (problem == null) "Annuler" else "Fermer") }
-                                if (problem == null) Button(onClick = { send() }, enabled = !working) { Text(if (working) "Envoi…" else "Envoyer") }
+                                if (problem == null) Button(onClick = { send() }, enabled = !working && (target != Target.EXISTING || chosen != null)) {
+                                    Text(if (working) "Envoi…" else "Envoyer")
+                                }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Ce qui va être envoyé. */
+    @Composable
+    private fun Preview(shared: Shared.Content) {
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        if (shared.uris.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                shared.uris.forEach { uri ->
+                    val image by produceState<ImageBitmap?>(null, uri) {
+                        value = withContext(Dispatchers.IO) {
+                            runCatching {
+                                if (Videos.isVideo(this@ShareActivity, uri)) Videos.check(this@ShareActivity, uri)
+                                else if (Shared.isImage(this@ShareActivity, uri, intent.type)) Images.thumb(Images.fromUri(this@ShareActivity, uri)) else null
+                            }.getOrNull()
+                        }
+                    }
+                    image?.let { Image(it, null, Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop) }
+                        ?: Text("📄 " + remember(uri) { Shared.name(this@ShareActivity, uri) }, color = muted, fontSize = 14.sp)
+                }
+            }
+            if (shared.tooMany) Text("10 fichiers au plus : les suivants ne partent pas.", color = muted, fontSize = 13.sp)
+        }
+        if (shared.body.isNotBlank()) Text((if (shared.isLink) "🔗 " else "") + shared.body, color = muted, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    }
+
+    @Composable
+    private fun Choice(title: String, detail: String, selected: Boolean, onClick: () -> Unit) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = selected, onClick = onClick)
+            Column {
+                Text(title, fontSize = 15.sp)
+                Text(detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+
+    /** Liste des conversations du compte (appli et site), avec recherche par titre. */
+    @Composable
+    private fun Conversations(prefs: Prefs, chosen: Api.Saved?, onChoose: (Api.Saved) -> Unit) {
+        val api = remember { Api(prefs) }
+        var query by rememberSaveable { mutableStateOf("") }
+        var list by remember { mutableStateOf<List<Api.Saved>?>(null) }
+        var failed by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(query) {
+            if (query.isNotEmpty()) delay(250)
+            failed = null
+            try { list = api.allConversations(query.trim()) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { failed = e.message ?: "site injoignable" }
+        }
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Rechercher un titre") })
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        val items = list
+        when {
+            failed != null -> Text("Liste indisponible : $failed", color = muted, fontSize = 13.sp)
+            items == null -> Text("Chargement…", color = muted, fontSize = 13.sp)
+            items.isEmpty() -> Text("Aucune conversation.", color = muted, fontSize = 13.sp)
+            else -> LazyColumn(Modifier.heightIn(max = 220.dp)) {
+                items(items, key = { it.id }) { c ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .background(if (c.id == chosen?.id) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                        .clickable { onChoose(c) }.padding(8.dp)) {
+                        Text((if (c.id == chosen?.id) "✓ " else "") + c.title, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${DateUtils.getRelativeTimeSpanString(c.updated)} · ${if (c.site) "site" else "assistant"}", fontSize = 11.sp, color = muted)
                     }
                 }
             }

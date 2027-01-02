@@ -43,7 +43,7 @@ fun AttachmentChip(vm: ChatViewModel, a: Attachment, size: Dp, thumb: @Composabl
     var settings by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         InputChip(selected = false, onClick = { vm.removeAttachment(a) },
-            label = { a.thumb?.let { thumb(it, size) } ?: Text(a.label) },
+            label = { a.thumb?.let { thumb(it, size) } ?: Text(a.name?.let { "📄 $it" } ?: a.label, maxLines = 1) },
             trailingIcon = { Icon(Icons.Default.Close, "Retirer", Modifier.size(16.dp)) })
         val src = a.source
         if (a.video != null && src != null) {

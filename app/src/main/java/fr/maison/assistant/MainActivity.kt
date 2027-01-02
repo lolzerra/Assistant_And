@@ -32,11 +32,13 @@ class MainActivity : ComponentActivity() {
         Journal.log("appli ouverte (restaurée : ${savedInstanceState != null})")
         forgetOldCapture(intent)
         openFromAlert(intent)
+        openShared(intent)
         askNotifications()
         enableEdgeToEdge()
         setContent {
             MaterialTheme(colorScheme = Palette) {
                 var settings by rememberSaveable { mutableStateOf(!vm.prefs.loggedIn) }
+                androidx.compose.runtime.LaunchedEffect(vm.sharedCount) { if (vm.sharedCount > 0) settings = false }
                 if (settings) SettingsScreen(vm, onClose = { settings = false })
                 else ChatScreen(vm, onSettings = { settings = true }, hasMicPermission = ::hasMic)
             }
@@ -54,6 +56,14 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         forgetOldCapture(intent)
         openFromAlert(intent)
+        openShared(intent)
+    }
+
+    /** « Partager → Fillipe » : le contenu part dans la conversation choisie. */
+    private fun openShared(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_SHARED, false) != true) return
+        intent.removeExtra(EXTRA_SHARED)
+        vm.openShared()
     }
 
     /** Notification d'alerte touchée : on ouvre la conversation concernée. */
@@ -100,6 +110,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_FROM_ASSIST = "from_assist"
+        const val EXTRA_SHARED = "shared"
         const val EXTRA_CONVERSATION = "conversation"
 
         val Palette = darkColorScheme(

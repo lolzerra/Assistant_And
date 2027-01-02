@@ -191,7 +191,8 @@ class Api(private val prefs: Prefs) {
         return if (o.optString("state") == "pending") null else o
     }
 
-    data class Past(val role: String, val text: String, val images: List<Int>, val model: String = "", val author: String = "")
+    data class Past(val role: String, val text: String, val images: List<Int>, val model: String = "", val author: String = "",
+                    val docs: List<String> = emptyList())
 
     /** Messages d'une conversation, avec les identifiants de leurs images, pour réafficher la discussion en cours. */
     suspend fun messages(conversation: Int): List<Past> {
@@ -202,7 +203,8 @@ class Api(private val prefs: Prefs) {
             val images = (0 until atts.length()).map { atts.getJSONObject(it) }.mapNotNull {
                 when (it.optString("kind")) { "image" -> it.getInt("id"); "video" -> -it.getInt("id"); else -> null }
             }
-            Past(m.getString("role"), m.optString("content"), images, if (m.isNull("model")) "" else m.optString("model"), m.optString("reel_author"))
+            Past(m.getString("role"), m.optString("content"), images, if (m.isNull("model")) "" else m.optString("model"), m.optString("reel_author"),
+                (0 until atts.length()).map { atts.getJSONObject(it) }.filter { it.optString("kind") !in listOf("image", "video") }.map { it.optString("name") })
         }
     }
 
@@ -216,6 +218,12 @@ class Api(private val prefs: Prefs) {
         val url = "/api/attachments?name=" + URLEncoder.encode(name, "UTF-8")
         val res = call(request(url).post(bytes.toRequestBody("image/jpeg".toMediaType())).build())
         return JSONObject(res).getInt("id")
+    }
+
+    /** Envoie un document tel quel (PDF, Word, Excel, texte) : le site en extrait le texte. */
+    suspend fun uploadDocument(name: String, bytes: ByteArray): Int {
+        val url = "/api/attachments?name=" + URLEncoder.encode(name, "UTF-8")
+        return JSONObject(call(request(url).post(bytes.toRequestBody("application/octet-stream".toMediaType())).build())).getInt("id")
     }
 
     /** Envoie une vidéo en la lisant au fil de l'eau (elle peut peser des centaines de Mo) ; renvoie l'identifiant. */
@@ -273,6 +281,10 @@ class Api(private val prefs: Prefs) {
     suspend fun webImage(path: String): ByteArray = withContext(Dispatchers.IO) {
         http.newCall(request(path).get().build()).execute().checked().use { it.body!!.bytes() }
     }
+
+    /** Image retouchée par Fillipe : chemin de l'original ; null si l'image n'a pas été retouchée. */
+    suspend fun originalImage(path: String): String? =
+        JSONObject(call(request("$path/original").get().build())).let { if (it.isNull("original")) null else it.getString("original") }
 
     // ---------- Génération d'images (même galerie que la page Images du site) ----------
 

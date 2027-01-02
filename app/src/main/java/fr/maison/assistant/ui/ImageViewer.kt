@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,9 +21,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -59,12 +64,31 @@ fun ImageViewer(vm: ChatViewModel, path: String, alt: String, bitmap: ImageBitma
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var busy by remember { mutableStateOf(false) }
+    // Image retouchée par Fillipe : l'original, sans les modifications.
+    var original by remember { mutableStateOf<String?>(null) }
+    var originalBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var showOriginal by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
+    LaunchedEffect(path) { original = runCatching { vm.api.originalImage(path) }.getOrNull() }
 
-    fun run(action: suspend (ByteArray) -> String) {
+    fun swap() {
+        val first = original ?: return
+        if (showOriginal || originalBitmap != null) { showOriginal = !showOriginal; return }
         if (busy) return
         busy = true
         scope.launch {
-            val msg = runCatching { action(withContext(Dispatchers.IO) { vm.api.webImage(path) }) }
+            originalBitmap = runCatching { withContext(Dispatchers.IO) { WebImages.decode(vm.api.webImage(first)) } }.getOrNull()
+            busy = false
+            if (originalBitmap != null) showOriginal = true
+            else Toast.makeText(context, "Original indisponible", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun run(from: String = path, action: suspend (ByteArray) -> String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val msg = runCatching { action(withContext(Dispatchers.IO) { vm.api.webImage(from) }) }
                 .getOrElse { "Impossible : ${it.message}" }
             busy = false
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -73,7 +97,7 @@ fun ImageViewer(vm: ChatViewModel, path: String, alt: String, bitmap: ImageBitma
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            Image(bitmap, contentDescription = alt, contentScale = ContentScale.Fit,
+            Image(originalBitmap?.takeIf { showOriginal } ?: bitmap, contentDescription = alt, contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
                     .pointerInput(Unit) {
                         detectTransformGestures { _, pan, zoom, _ ->
@@ -86,17 +110,29 @@ fun ImageViewer(vm: ChatViewModel, path: String, alt: String, bitmap: ImageBitma
                     }
                     .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
             // En haut : sur certains téléphones, le bas d'une fenêtre plein écran dépasse sous la barre de navigation.
-            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.45f)).safeDrawingPadding()
-                .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.45f)).safeDrawingPadding()
+                .padding(horizontal = 4.dp)) { Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(alt, color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(start = 12.dp))
-                IconButton(onClick = { run { saveToGallery(context, it, alt) } }, enabled = !busy) {
-                    Icon(Icons.Default.Download, "Enregistrer dans la galerie", tint = Color.White)
+                Box {
+                    IconButton(onClick = { if (original != null) choosing = true else run { saveToGallery(context, it, alt) } }, enabled = !busy) {
+                        Icon(Icons.Default.Download, "Enregistrer dans la galerie", tint = Color.White)
+                    }
+                    DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                        DropdownMenuItem(text = { Text("✏️ Version modifiée") },
+                            onClick = { choosing = false; run { saveToGallery(context, it, alt) } })
+                        DropdownMenuItem(text = { Text("🖼️ Original") },
+                            onClick = { choosing = false; run(original ?: path) { saveToGallery(context, it, "$alt - original") } })
+                    }
                 }
-                IconButton(onClick = { run { share(context, it); "Partage…" } }, enabled = !busy) {
+                IconButton(onClick = { run(original?.takeIf { showOriginal } ?: path) { share(context, it); "Partage…" } }, enabled = !busy) {
                     Icon(Icons.Default.Share, "Partager", tint = Color.White)
                 }
                 IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "Fermer", tint = Color.White) }
+            }
+                if (original != null) TextButton(onClick = { swap() }, enabled = !busy) {
+                    Text(if (showOriginal) "✏️ Voir la version modifiée" else "🖼️ Voir l'original", color = Color.White)
+                }
             }
         }
     }
