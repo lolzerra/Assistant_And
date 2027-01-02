@@ -44,6 +44,7 @@ data class Msg(
 /** Message parti, gardé pour pouvoir le renvoyer. [id] : le site reconnaît un nouvel essai et remplace l'ancien. */
 class Outgoing(val text: String, val files: List<Attachment>, val note: String?, val fromVoice: Boolean,
                val web: Boolean = false,  // page partagée : la recherche web est permise même si le réglage est coupé
+               val post: String? = null,  // publication Instagram : le site joint ses photos ou sa vidéo
                var toSite: Boolean = false,  // nouvelle conversation à montrer aussi sur le site
                val id: String = java.util.UUID.randomUUID().toString()) {
     var uploaded: List<Int>? = null  // pièces jointes déjà sur le site
@@ -246,7 +247,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
             } else newConversation()
-            dispatch(Outgoing(s.text, s.files, null, false, web = s.web, toSite = s.where == Shared.Where.GLOBAL))
+            dispatch(Outgoing(s.text, s.files, null, false, web = s.web, post = s.post, toSite = s.where == Shared.Where.GLOBAL))
         }
     }
 
@@ -460,6 +461,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     messages[index] = messages[index].copy(phases = listOf("Envoi de la vidéo"))
                 }
                 val app = getApplication<Application>()
+                if (out.post != null && out.uploaded == null) {
+                    messages[index] = messages[index].copy(phases = listOf("Récupération de la publication"))
+                    out.uploaded = api.reelLink(out.post).ids.let { a -> List(a.length()) { a.getInt(it) } }
+                }
                 val ids = out.uploaded ?: files.mapIndexed { i, a ->
                     if (a.video != null) api.uploadVideo(app, "video-${i + 1}.${Videos.extension(app, a.video)}", a.video, a.side, a.fps)
                     else if (a.name != null) api.uploadDocument(a.name, a.bytes)

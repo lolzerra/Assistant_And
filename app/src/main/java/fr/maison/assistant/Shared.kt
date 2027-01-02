@@ -12,7 +12,8 @@ import java.io.File
 object Shared {
     enum class Where { EPHEMERAL, GLOBAL, EXISTING }
 
-    class Item(val text: String, val files: List<Attachment>, val where: Where, val conversation: Int, val web: Boolean)
+    class Item(val text: String, val files: List<Attachment>, val where: Where, val conversation: Int, val web: Boolean,
+               val post: String? = null)  // lien d'une publication Instagram, dont le site récupère le contenu
 
     private const val MAX_FILES = 10
     private const val MAX_DOC_BYTES = 25L * 1024 * 1024  // même limite que le site

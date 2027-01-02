@@ -124,6 +124,7 @@ class ShareActivity : ComponentActivity() {
                     }
                     val said = caption.trim().ifEmpty {
                         when {
+                            reel -> "Qu'est-ce que tu penses de cette publication ?"
                             shared.isLink -> "Lis cette page et dis-moi l'essentiel :"
                             shared.uris.isEmpty() -> "Dis-moi l'essentiel de ce texte :"
                             shared.uris.all { Shared.isImage(this@ShareActivity, it, intent.type) } -> "Qu'est-ce que tu vois ?"
@@ -137,8 +138,8 @@ class ShareActivity : ComponentActivity() {
                         runCatching {
                             withContext(Dispatchers.IO) { shared.uris.map { Shared.attachment(this@ShareActivity, it, intent.type) } }
                         }.onSuccess { files ->
-                            Shared.put(Shared.Item(listOf(said, shared.body).filter { it.isNotBlank() }.joinToString("\n\n"), files, where,
-                                chosen?.id ?: 0, web = shared.isLink))
+                            Shared.put(Shared.Item(listOf(said, if (reel) link else shared.body).filter { it.isNotBlank() }.joinToString("\n\n"), files, where,
+                                chosen?.id ?: 0, web = shared.isLink && !reel, post = link.takeIf { reel }))
                             startActivity(Intent(this@ShareActivity, MainActivity::class.java)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.EXTRA_SHARED, true))
                             finish()
@@ -155,9 +156,9 @@ class ShareActivity : ComponentActivity() {
                                 if (!reel) Preview(shared)
                                 OutlinedTextField(caption, { caption = it.take(2000) }, Modifier.fillMaxWidth(), maxLines = 4, keyboardOptions = fr.maison.assistant.ui.Sentences,
                                     label = { Text("Ajouter un mot (facultatif)") })
-                                if (reel && ControlService.enabled()) FilterChip(selected = onScreen, onClick = { onScreen = !onScreen },
+                                if (reel && target == Target.INSTAGRAM && ControlService.enabled()) FilterChip(selected = onScreen, onClick = { onScreen = !onScreen },
                                     label = { Text("Compte privé : regarder sur mon écran") })
-                                if (reel && onScreen) {
+                                if (reel && target == Target.INSTAGRAM && onScreen) {
                                     Text("Il regarde ton écran, sans le son. Laisse la publication affichée (fais défiler le carrousel) :",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -166,7 +167,8 @@ class ShareActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                                if (!reel) {
+                                if (reel) Choice("🎬 Conversation Instagram", "Il réagit en notification", target == Target.INSTAGRAM) { target = Target.INSTAGRAM }
+                                run {
                                     Choice("💨 Nouvelle conversation éphémère", "Dans l'appli, non enregistrée", target == Target.EPHEMERAL) { target = Target.EPHEMERAL }
                                     Choice("🌐 Nouvelle conversation globale", "Enregistrée dans l'appli et sur le site", target == Target.GLOBAL) { target = Target.GLOBAL }
                                     Choice("💬 Conversation existante", chosen?.title ?: "À choisir dans la liste", target == Target.EXISTING) { target = Target.EXISTING }
