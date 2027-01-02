@@ -127,7 +127,9 @@ class ShareActivity : ComponentActivity() {
                             shared.isLink -> "Lis cette page et dis-moi l'essentiel :"
                             shared.uris.isEmpty() -> "Dis-moi l'essentiel de ce texte :"
                             shared.uris.all { Shared.isImage(this@ShareActivity, it, intent.type) } -> "Qu'est-ce que tu vois ?"
-                            else -> "Dis-moi l'essentiel."
+                            shared.uris.all { Videos.isVideo(this@ShareActivity, it) } -> "Que se passe-t-il dans cette vidéo ?"
+                            shared.uris.size == 1 -> "Résume uniquement le document joint."
+                            else -> "Résume uniquement les fichiers joints."
                         }
                     }
                     working = true
